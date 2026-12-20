@@ -45,6 +45,17 @@ class DividendParserTests(unittest.TestCase):
         self.assertEqual(events[0]["value_per_share"], 37.64)
         self.assertEqual(events[0]["record_date"], "2026-07-20")
 
+    def test_sber_official_history_snapshot_fallback(self):
+        events = sync.parse_sber("<html><body><main>Issuer page shell</main></body></html>")
+        self.assertEqual(len(events), 24)
+        by_period = {event["period_label"]: event for event in events}
+        self.assertEqual(by_period["2025"]["value_per_share"], 37.64)
+        self.assertEqual(by_period["2025"]["record_date"], "2026-07-20")
+        self.assertEqual(by_period["2024"]["value_per_share"], 34.84)
+        self.assertEqual(by_period["2001"]["value_per_share"], 52.85)
+        self.assertNotIn("2021", by_period)  # official history shows a zero-dividend year
+        self.assertTrue(all(event["source_url"].startswith("https://www.sberbank.com/") for event in events))
+
     def test_sber_divs_without_html_table_elements(self):
         # Some issuer builds render table cells as divs without ARIA roles.
         html = """

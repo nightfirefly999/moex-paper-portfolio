@@ -206,7 +206,7 @@
       <section class="view active" id="overview">
         <div class="notice">
           <div class="notice-icon">ⓘ</div>
-          <div><strong>Учебная модель · без реальных денежных операций</strong><p>Последние доступные цены отображаются из единой базы Cloudflare D1, куда их передаёт GitHub Actions из MOEX ISS. Исторические свечи и корпоративные события для карточки инструмента пока запрашиваются напрямую у MOEX ISS.</p></div>
+          <div><strong>Учебная модель · без реальных денежных операций</strong><p>Котировки обновляются из MOEX ISS каждые 5 минут в официальные торговые часы и сохраняются в общей базе Cloudflare D1. История дивидендных событий также загружается в D1 отдельной ежедневной синхронизацией.</p></div>
         </div>
 
 
@@ -268,6 +268,12 @@
           <div class="data-caveat" id="quote-cache-updated">Время получения снимка будет показано после загрузки данных.</div>
         </article>
 
+        <article class="card table-card" style="margin-bottom:16px">
+          <div class="section-head"><div><h2>Дивиденды по акциям</h2><div class="section-desc">История дивидендных событий MOEX ISS: сумма на акцию, дата закрытия реестра и дата выплаты, если она указана источником</div></div><div class="period" id="dividend-cache-count">Загрузка…</div></div>
+          <div class="table-wrap"><table class="quote-table"><thead><tr><th>Компания / тикер</th><th>Дивиденд на акцию</th><th>Дата реестра</th><th>Дата выплаты</th><th>Статус в ISS</th><th>Обновлено</th></tr></thead><tbody id="dividend-cache-body"><tr><td class="table-empty" colspan="6">Загружаем дивидендные события…</td></tr></tbody></table></div>
+          <div class="data-caveat">Отсутствие записи в истории MOEX ISS не доказывает, что компания никогда не выплачивала дивиденды. Дата закрытия реестра не является датой фактического перечисления денег. Фактический статус выплаты показывается только тогда, когда он явно присутствует в источнике.</div>
+        </article>
+
         <div class="content-grid">
           <article class="card section-card">
             <div class="section-head"><div><h2>Динамика капитала</h2><div class="section-desc">История стоимости общего портфеля</div></div><div class="period">Всё время</div></div>
@@ -320,7 +326,7 @@
         </article>
       </section>
 
-      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.5 · котировки, портфель и активность из Cloudflare D1</span></footer>
+      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.6 · котировки, дивиденды, портфель и активность из Cloudflare D1</span></footer>
     </main>
   </div>
   <script>
@@ -340,7 +346,7 @@
 
   <script>
     // Public browser UI: latest prices and shared portfolio data come from Cloudflare D1 API.
-    // MOEX ISS is used directly in the browser only for instrument lookup, candles and dividend history.
+    // MOEX ISS is used directly in the browser for instrument lookup and candles; dividends are read from the protected ingestion cache in D1.
     const MOEX_BASE = 'https://iss.moex.com/iss';
     const API_BASE = 'https://moex-paper-portfolio-api.nightfirefly999.workers.dev';
     const currentYear = new Date().getFullYear();
@@ -525,7 +531,46 @@
         </tr>`).join('');
     }
 
-    function renderDashboard(health, portfolio, trades, quotes, participants) {
+    function dividendStatusLabel(status) {
+      if (status === 'ok') return 'История загружена';
+      if (status === 'empty') return 'Нет записей в ISS';
+      if (status === 'error') return 'Ошибка обновления';
+      return 'Ожидает синхронизации';
+    }
+
+    function renderDividendCache(data) {
+      const events = Array.isArray(data?.events) ? data.events : [];
+      const statuses = Array.isArray(data?.sync_statuses) ? data.sync_statuses : [];
+      const count = events.length;
+      byId('dividend-cache-count').textContent = `${count} событий · ${statuses.length} бумаг`;
+      const host = byId('dividend-cache-body');
+      const rows = events.slice(0, 30).map((event) => `
+        <tr>
+          <td><strong>${escapeHtml(event.company_name || event.ticker)}</strong><div class="table-muted">${escapeHtml(event.ticker)}</div></td>
+          <td>${event.value_per_share == null ? '—' : `${formatNumber(event.value_per_share,2)} ${escapeHtml(event.currency || 'RUB')}`}</td>
+          <td>${escapeHtml(formatDate(event.record_date))}</td>
+          <td>${escapeHtml(formatDate(event.payment_date))}</td>
+          <td>${escapeHtml(event.event_status || event.event_type || 'Событие в ISS; статус не указан')}</td>
+          <td>${escapeHtml(formatDate(event.fetched_at))}</td>
+        </tr>`);
+
+      const tickersWithEvents = new Set(events.map((event) => event.ticker));
+      for (const item of statuses) {
+        if (tickersWithEvents.has(item.ticker)) continue;
+        let note = 'Ожидает первой синхронизации';
+        if (item.status === 'empty') note = 'ISS не вернул записей; это не доказывает отсутствие выплат';
+        if (item.status === 'error') note = `Ошибка: ${item.error_message || 'не удалось обновить историю'}`;
+        rows.push(`
+          <tr>
+            <td><strong>${escapeHtml(item.ticker)}</strong></td>
+            <td colspan="4">${escapeHtml(note)}</td>
+            <td>${escapeHtml(formatDate(item.fetched_at))}</td>
+          </tr>`);
+      }
+      host.innerHTML = rows.length ? rows.join('') : emptyRow(6, 'Дивидендная история ещё не загружена.', 'Запустите ежедневную синхронизацию MOEX ISS.');
+    }
+
+    function renderDashboard(health, portfolio, trades, quotes, participants, dividends) {
       const total = portfolio.estimated_total_value ?? portfolio.initial_cash ?? health.initial_cash;
       byId('metric-total-value').textContent = formatRub(total);
       byId('metric-total-note').textContent = portfolio.valuation_complete ? 'Денежные средства + рыночная стоимость акций' : `Не оценено позиций: ${portfolio.unpriced_positions || 0}`;
@@ -539,25 +584,27 @@
       byId('recent-trades-count').textContent = `${tradeCount} операций`;
       byId('all-trades-count').textContent = `${tradeCount} операций`;
       renderQuoteCache(quotes);
+      renderDividendCache(dividends);
       renderTradeRows(trades.slice(0,5), 'latest-trades-body', 6, false);
       renderTradeRows(trades, 'all-trades-body', 7, true);
       renderPositions(portfolio);
       renderAllocation(portfolio);
       renderParticipants(participants);
       setApiStatus('live', `D1 · общая база подключена · ${quotes.length} котировок`);
-      dashboardData = {health, portfolio, trades, quotes, participants};
+      dashboardData = {health, portfolio, trades, quotes, participants, dividends};
     }
 
     async function loadDashboardData() {
       try {
-        const [health, portfolio, trades, quotes, participants] = await Promise.all([
+        const [health, portfolio, trades, quotes, participants, dividends] = await Promise.all([
           fetchApi('/api/health'),
           fetchApi('/api/portfolio'),
           fetchApi('/api/trades?limit=100'),
           fetchApi('/api/quotes?limit=100'),
           fetchApi('/api/participants?limit=100'),
+          fetchApi('/api/dividends?limit=200'),
         ]);
-        renderDashboard(health, portfolio, trades.trades || [], quotes.quotes || [], participants);
+        renderDashboard(health, portfolio, trades.trades || [], quotes.quotes || [], participants, dividends);
         return true;
       } catch (error) {
         setApiStatus('error', `Ошибка общей базы: ${error.message}`);
@@ -673,56 +720,36 @@
       byId('chart-to').textContent = formatDate(last.date);
     }
 
-    async function getDividendHistory(ticker, isin) {
-      let tickers = [ticker];
-      if (isin) {
-        try {
-          const matchJson = await fetchJson(`${MOEX_BASE}/securities.json?q=${encodeURIComponent(isin)}&iss.meta=off&limit=50`);
-          const matching = tableRows(matchJson.securities).filter((row) => String(valueOf(row,'isin') || '').toUpperCase() === isin.toUpperCase());
-          const candidates = matching.filter((row) => {
-            const group = lower(valueOf(row,'group'));
-            const type = lower(valueOf(row,'type'));
-            return group.includes('stock_shares') || type.includes('share');
-          }).map((row) => String(valueOf(row,'secid') || '').toUpperCase()).filter(Boolean);
-          tickers = [...new Set([ticker.toUpperCase(), ...candidates])].slice(0,8);
-        } catch (_) {
-          // If the historical identifier lookup fails, query the current ticker only.
-        }
-      }
-      const results = await Promise.allSettled(tickers.map(async (id) => {
-        const json = await fetchJson(`${MOEX_BASE}/securities/${encodeURIComponent(id)}/dividends.json?iss.meta=off`);
-        return tableRows(json.dividends).map((row) => ({
-          ticker:String(valueOf(row,'secid') || id),
-          isin:valueOf(row,'isin') || isin || '',
-          date:String(valueOf(row,'registryclosedate','registry_close_date','recorddate') || '').slice(0,10),
-          value:numberOrNull(valueOf(row,'value','dividend')),
-          currency:String(valueOf(row,'currencyid','currency') || 'RUB')
-        })).filter(row => row.date);
-      }));
-      const events = [];
-      results.forEach((result) => { if (result.status === 'fulfilled') events.push(...result.value); });
-      const unique = new Map();
-      events.forEach((event) => unique.set(`${event.date}|${event.value}|${event.currency}`,event));
-      return {events:[...unique.values()].sort((a,b)=>b.date.localeCompare(a.date)), attempted:tickers.length, failed:results.filter(x=>x.status==='rejected').length};
+    async function getDividendHistory(ticker) {
+      return await fetchApi(`/api/dividends?ticker=${encodeURIComponent(ticker)}`);
     }
 
     function renderDividends(result) {
-      const events = result.events;
-      const inYear = events.filter((event) => event.date.startsWith(`${currentYear}-`));
+      const events = Array.isArray(result?.events) ? result.events : [];
+      const sync = result?.sync_status || null;
+      const inYear = events.filter((event) => String(event.record_date || '').startsWith(`${currentYear}-`));
       byId('dividend-count').textContent = String(inYear.length);
       byId('dividend-count').className = 'quote-value';
       byId('dividend-year-note').textContent = `Событий с датой закрытия реестра в ${currentYear} году`;
       const state = byId('dividend-state');
       const host = byId('dividend-events');
       if (!events.length) {
-        state.textContent = result.failed === result.attempted
-          ? 'Не удалось получить историю дивидендов из MOEX ISS.'
-          : 'MOEX ISS не вернул записи по проверенным идентификаторам этой бумаги. Это не доказывает, что дивидендов никогда не было.';
+        if (sync?.status === 'error') {
+          state.textContent = `Не удалось обновить дивидендную историю MOEX ISS: ${sync.error_message || 'ошибка запроса'}. Предыдущие сохранённые события, если они есть, не удаляются.`;
+        } else if (sync?.status === 'empty') {
+          state.textContent = `MOEX ISS успешно проверен ${sync.fetched_at ? `(${formatDate(sync.fetched_at)})` : ''}, но не вернул записей по ${result.ticker}. Это не доказывает, что дивидендов никогда не было.`;
+        } else {
+          state.textContent = 'История дивидендов для этой бумаги ещё не синхронизирована. Она загружается отдельным ежедневным заданием.';
+        }
         host.innerHTML = '';
         return;
       }
-      state.textContent = `Найдено записей в истории MOEX ISS: ${events.length}. В ${currentYear} году: ${inYear.length}. Проверено идентификаторов бумаги: ${result.attempted}.`;
-      host.innerHTML = events.slice(0,5).map((event) => `<div class="dividend-event"><span>${escapeHtml(formatDate(event.date))} · ${escapeHtml(event.ticker)}</span><b>${event.value === null ? 'Сумма не указана' : `${formatNumber(event.value,2)} ${escapeHtml(event.currency)} / акцию`}</b></div>`).join('');
+      state.textContent = `Сохранено событий: ${events.length}. В ${currentYear} году по дате реестра: ${inYear.length}. Последняя синхронизация: ${sync?.fetched_at ? formatDate(sync.fetched_at) : 'неизвестна'}.`;
+      host.innerHTML = events.slice(0, 8).map((event) => `
+        <div class="dividend-event">
+          <span>${escapeHtml(formatDate(event.record_date))} · ${escapeHtml(event.ticker)}${event.payment_date ? ` · выплата: ${escapeHtml(formatDate(event.payment_date))}` : ''}</span>
+          <b>${event.value_per_share === null ? 'Сумма не указана' : `${formatNumber(event.value_per_share,2)} ${escapeHtml(event.currency || 'RUB')} / акцию`}${event.event_status ? ` · ${escapeHtml(event.event_status)}` : ''}</b>
+        </div>`).join('');
     }
 
     async function loadInstrument(ticker, displayName='') {
@@ -788,13 +815,13 @@
       }
 
       renderChart(candles);
-      const dividendsPromise = getDividendHistory(normalized, isin);
+      const dividendsPromise = getDividendHistory(normalized);
       const dividendsResult = await Promise.allSettled([dividendsPromise]);
       if (dividendsResult[0].status === 'fulfilled') renderDividends(dividendsResult[0].value);
       else {
         byId('dividend-count').textContent = '—';
         byId('dividend-year-note').textContent = 'История не загружена';
-        byId('dividend-state').textContent = `Не удалось получить историю дивидендов: ${dividendsResult[0].reason?.message || 'ошибка запроса'}`;
+        byId('dividend-state').textContent = `Не удалось получить историю дивидендов из общей базы: ${dividendsResult[0].reason?.message || 'ошибка запроса'}`;
       }
 
       const candleLast = candles.at(-1)?.date;
@@ -817,9 +844,38 @@
     });
     document.querySelectorAll('[data-ticker]').forEach((button) => button.addEventListener('click', () => loadInstrument(button.dataset.ticker)));
 
+    async function refreshSelectedInstrumentFromCache() {
+      if (!dashboardData || !selectedTicker) return;
+      const quote = (dashboardData.quotes || []).find((item) => item.ticker === selectedTicker);
+      if (quote) {
+        byId('quote-price').textContent = formatRub(quote.last_price);
+        const freshness = quote.stale ? ' · снимок старше 30 минут' : '';
+        byId('quote-time').textContent = `MOEX ISS · торги ${quote.trading_date ? formatDate(quote.trading_date) : 'дата не указана'} · время ${quote.quote_time || 'не указано'}${freshness}`;
+        const baseline = lastLoadedData?.ticker === selectedTicker
+          ? (lastLoadedData.candles || []).filter((row) => row.date < `${currentYear}-01-01`).at(-1)
+          : null;
+        if (baseline && baseline.close > 0) {
+          const ytd = (Number(quote.last_price) / baseline.close - 1) * 100;
+          byId('ytd-value').textContent = `${ytd >= 0 ? '+' : ''}${formatNumber(ytd)}%`;
+          byId('ytd-value').className = `quote-value ${ytd >= 0 ? 'positive' : 'negative'}`;
+        }
+      }
+      try {
+        const dividends = await getDividendHistory(selectedTicker);
+        renderDividends(dividends);
+      } catch (error) {
+        byId('dividend-state').textContent = `Не удалось обновить данные о дивидендах: ${error.message}`;
+      }
+    }
+
     (async function initDashboard() {
       await loadDashboardData();
       await loadInstrument('SBER', 'Сбербанк');
+      // The public page refreshes its D1 snapshots every five minutes while it remains open.
+      window.setInterval(async () => {
+        const loaded = await loadDashboardData();
+        if (loaded) await refreshSelectedInstrumentFromCache();
+      }, 5 * 60 * 1000);
     })();
   </script>
 

@@ -72,7 +72,14 @@
     .chart-empty span { max-width:310px; color:var(--muted); font-size:10px; line-height:1.55; margin-top:6px; }
     .allocation-empty { display:flex; align-items:center; gap:15px; padding:12px 0 17px; }
     .donut { width:112px; height:112px; border-radius:50%; border:12px solid rgba(150,171,205,.12); display:grid; place-items:center; flex:0 0 auto; }
-    .donut-inner { color:var(--muted); font-size:10px; text-align:center; line-height:1.4; }
+    .donut { border:0; padding:11px; background:conic-gradient(var(--accent) 0% 0%, rgba(130,146,174,.22) 0% 100%); }
+    .donut-inner { color:var(--muted); font-size:10px; text-align:center; line-height:1.4; background:var(--panel); width:100%; height:100%; border-radius:50%; display:grid; place-items:center; }
+    .quote-table td:first-child strong { display:block; color:var(--text); font-size:11px; }
+    .quote-table td:first-child span { display:block; color:var(--muted-2); font-size:9px; margin-top:3px; }
+    .quote-table .status-cell { font-size:10px; white-space:nowrap; }
+    .table-positive { color:#9de56b !important; }
+    .table-negative { color:#f18a8a !important; }
+    .table-secondary { color:var(--muted-2); font-size:9px; margin-top:3px; }
     .legend { display:grid; gap:10px; width:100%; }
     .legend-row { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--muted); font-size:10px; }
     .legend-label { display:flex; align-items:center; gap:7px; }
@@ -188,7 +195,7 @@
           <div class="subtitle">Единая виртуальная инвестиционная модель на акциях Московской биржи</div>
         </div>
         <div class="top-actions">
-          <div class="status"><span class="dot" id="api-status-dot"></span><span id="api-status-text">Подключение к MOEX ISS…</span></div>
+          <div class="status"><span class="dot" id="api-status-dot"></span><span id="api-status-text">Подключение к общей базе…</span></div>
           <div class="date" id="today"></div>
         </div>
       </header>
@@ -196,13 +203,13 @@
       <section class="view active" id="overview">
         <div class="notice">
           <div class="notice-icon">ⓘ</div>
-          <div><strong>Учебная модель · без реальных денежных операций</strong><p>Котировки и дневная история загружаются напрямую из MOEX ISS. Общий журнал виртуальных сделок, Telegram-бот и единая база портфеля будут подключены на следующих этапах.</p></div>
+          <div><strong>Учебная модель · без реальных денежных операций</strong><p>Последние доступные цены отображаются из единой базы Cloudflare D1, куда их передаёт GitHub Actions из MOEX ISS. Исторические свечи и корпоративные события для карточки инструмента пока запрашиваются напрямую у MOEX ISS.</p></div>
         </div>
 
 
         <article class="card market-panel">
           <div class="section-head">
-            <div><h2>Поиск акций Московской биржи</h2><div class="section-desc">Введите название компании или тикер. Источник котировок — MOEX ISS.</div></div>
+            <div><h2>Поиск акций Московской биржи</h2><div class="section-desc">Введите название компании или тикер. Последняя цена берётся из общей базы D1, исторические данные — из MOEX ISS.</div></div>
             <div class="period" id="market-data-label">Загрузка SBER…</div>
           </div>
           <div class="search-row">
@@ -246,11 +253,17 @@
         </article>
 
         <div class="metrics">
-          <article class="card metric"><div class="metric-head"><span>Стоимость портфеля</span><span class="metric-icon">◈</span></div><div class="metric-value">1 000 000 ₽</div><div class="metric-foot">Предварительный стартовый капитал</div></article>
-          <article class="card metric"><div class="metric-head"><span>Свободные средства</span><span class="metric-icon">₽</span></div><div class="metric-value">1 000 000 ₽</div><div class="metric-foot">Пока нет виртуальных покупок</div></article>
-          <article class="card metric"><div class="metric-head"><span>Доходность</span><span class="metric-icon">↗</span></div><div class="metric-value">0,00%</div><div class="metric-foot">Будет рассчитываться по сделкам и котировкам</div></article>
-          <article class="card metric"><div class="metric-head"><span>Количество сделок</span><span class="metric-icon">⇄</span></div><div class="metric-value">0</div><div class="metric-foot">Общий журнал всех участников</div></article>
+          <article class="card metric"><div class="metric-head"><span>Стоимость портфеля</span><span class="metric-icon">◈</span></div><div class="metric-value" id="metric-total-value">Загрузка…</div><div class="metric-foot" id="metric-total-note">Общая оценка по денежным средствам и акциям</div></article>
+          <article class="card metric"><div class="metric-head"><span>Свободные средства</span><span class="metric-icon">₽</span></div><div class="metric-value" id="metric-cash">Загрузка…</div><div class="metric-foot">Денежный остаток единого портфеля</div></article>
+          <article class="card metric"><div class="metric-head"><span>Доходность</span><span class="metric-icon">↗</span></div><div class="metric-value" id="metric-return">Загрузка…</div><div class="metric-foot" id="metric-return-note">Относительно начального капитала</div></article>
+          <article class="card metric"><div class="metric-head"><span>Количество сделок</span><span class="metric-icon">⇄</span></div><div class="metric-value" id="metric-trades">Загрузка…</div><div class="metric-foot">Общий журнал всех участников</div></article>
         </div>
+
+        <article class="card table-card" style="margin-bottom:16px">
+          <div class="section-head"><div><h2>Котировки в общей базе</h2><div class="section-desc">Последние успешно синхронизированные снимки MOEX ISS из Cloudflare D1</div></div><div class="period" id="quote-cache-count">Загрузка…</div></div>
+          <div class="table-wrap"><table class="quote-table"><thead><tr><th>Компания / тикер</th><th>Последняя цена</th><th>Дата торгов</th><th>Время</th><th>Состояние</th></tr></thead><tbody id="quote-cache-body"><tr><td class="table-empty" colspan="5">Загружаем котировки из общей базы…</td></tr></tbody></table></div>
+          <div class="data-caveat" id="quote-cache-updated">Время получения снимка будет показано после загрузки данных.</div>
+        </article>
 
         <div class="content-grid">
           <article class="card section-card">
@@ -259,26 +272,34 @@
           </article>
           <article class="card section-card">
             <div class="section-head"><div><h2>Структура портфеля</h2><div class="section-desc">Доли активов в общей стоимости</div></div></div>
-            <div class="allocation-empty"><div class="donut"><div class="donut-inner">Нет<br>активов</div></div><div class="legend"><div class="legend-row"><span class="legend-label"><i class="legend-dot"></i>Акции</span><b>0%</b></div><div class="legend-row"><span class="legend-label"><i class="legend-dot" style="background:#9de56b"></i>Денежные средства</span><b>100%</b></div></div></div>
-            <div class="empty-small">Распределение обновится после первой покупки.</div>
+            <div class="allocation-empty"><div class="donut" id="allocation-donut"><div class="donut-inner" id="allocation-donut-inner">Акции<br>0%</div></div><div class="legend" id="allocation-legend"><div class="legend-row"><span class="legend-label"><i class="legend-dot"></i>Акции</span><b>0%</b></div><div class="legend-row"><span class="legend-label"><i class="legend-dot" style="background:#9de56b"></i>Денежные средства</span><b>100%</b></div></div></div>
+            <div class="empty-small" id="allocation-note">Распределение будет обновляться вместе с позициями.</div>
           </article>
         </div>
 
         <article class="card table-card">
-          <div class="section-head"><div><h2>Последние сделки</h2><div class="section-desc">Общие операции всех участников</div></div><div class="period">0 операций</div></div>
-          <div class="table-wrap"><table><thead><tr><th>Дата и время</th><th>Участник</th><th>Операция</th><th>Инструмент</th><th>Количество</th><th>Цена</th></tr></thead><tbody><tr><td class="table-empty" colspan="6">Сделок пока нет<span>Подключим журнал после настройки базы данных.</span></td></tr></tbody></table></div>
+          <div class="section-head"><div><h2>Последние сделки</h2><div class="section-desc">Общие операции всех участников</div></div><div class="period" id="recent-trades-count">Загрузка…</div></div>
+          <div class="table-wrap"><table><thead><tr><th>Дата и время</th><th>Участник</th><th>Операция</th><th>Инструмент</th><th>Количество</th><th>Цена</th></tr></thead><tbody id="latest-trades-body"><tr><td class="table-empty" colspan="6">Загружаем журнал сделок…</td></tr></tbody></table></div>
         </article>
       </section>
 
       <section class="view" id="portfolio">
-        <article class="card placeholder-panel"><div class="big-icon">◫</div><strong>Состав общего портфеля</strong><p>Здесь появятся позиции по тикерам: количество акций, средняя цена виртуальной покупки, текущая котировка, стоимость позиции и финансовый результат. Данные будут загружаться из общей базы.</p></article>
+        <article class="card table-card">
+          <div class="section-head"><div><h2>Позиции единого портфеля</h2><div class="section-desc">Совокупные остатки всех участников после подтверждённых виртуальных сделок</div></div><div class="period" id="portfolio-position-count">Загрузка…</div></div>
+          <div class="table-wrap"><table><thead><tr><th>Компания</th><th>Тикер</th><th>Количество</th><th>Средняя цена</th><th>Последняя цена</th><th>Стоимость</th><th>Нереализованный результат</th></tr></thead><tbody id="portfolio-positions-body"><tr><td class="table-empty" colspan="7">Загружаем позиции…</td></tr></tbody></table></div>
+          <div class="data-caveat">Позиции появятся после включения виртуальных покупок. Сейчас база содержит рыночные котировки, но сделок ещё нет.</div>
+        </article>
       </section>
 
       <section class="view" id="trades">
-        <article class="card placeholder-panel"><div class="big-icon">⇄</div><strong>Единый журнал сделок</strong><p>Здесь будут храниться все подтверждённые виртуальные покупки и продажи с датой, участником, тикером, количеством и ценой исполнения. Исправления и отмены будут отдельно фиксироваться в истории.</p></article>
+        <article class="card table-card">
+          <div class="section-head"><div><h2>Единый журнал сделок</h2><div class="section-desc">Покупки и продажи всех участников в хронологическом порядке</div></div><div class="period" id="all-trades-count">Загрузка…</div></div>
+          <div class="table-wrap"><table><thead><tr><th>Дата и время</th><th>Участник</th><th>Операция</th><th>Инструмент</th><th>Количество</th><th>Цена</th><th>Сумма</th></tr></thead><tbody id="all-trades-body"><tr><td class="table-empty" colspan="7">Загружаем журнал сделок…</td></tr></tbody></table></div>
+          <div class="data-caveat">Журнал общий для всех участников. В публичной версии показывается отображаемое имя; числовые Telegram ID не раскрываются.</div>
+        </article>
       </section>
 
-      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.2 · MOEX ISS подключён для чтения</span></footer>
+      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.3 · котировки и портфель из Cloudflare D1</span></footer>
     </main>
   </div>
   <script>
@@ -297,12 +318,14 @@
   </script>
 
   <script>
-    // MOEX ISS: чтение публичных данных. Сделки и общий портфель появятся после подключения общей базы.
+    // Public browser UI: latest prices and shared portfolio data come from Cloudflare D1 API.
+    // MOEX ISS is used directly in the browser only for instrument lookup, candles and dividend history.
     const MOEX_BASE = 'https://iss.moex.com/iss';
+    const API_BASE = 'https://moex-paper-portfolio-api.nightfirefly999.workers.dev';
     const currentYear = new Date().getFullYear();
     let selectedTicker = 'SBER';
-    let selectedSecurity = null;
     let lastLoadedData = null;
+    let dashboardData = null;
 
     const byId = (id) => document.getElementById(id);
     const lower = (value) => String(value ?? '').toLowerCase();
@@ -323,28 +346,47 @@
       return Number.isFinite(n) ? n : null;
     };
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    const formatRub = (value) => value === null ? 'Нет данных' : new Intl.NumberFormat('ru-RU', {style:'currency',currency:'RUB',minimumFractionDigits:2,maximumFractionDigits:4}).format(value);
-    const formatNumber = (value, digits=2) => new Intl.NumberFormat('ru-RU', {minimumFractionDigits:digits,maximumFractionDigits:digits}).format(value);
+    const formatRub = (value) => value === null || value === undefined || !Number.isFinite(Number(value)) ? 'Нет данных' : new Intl.NumberFormat('ru-RU', {style:'currency',currency:'RUB',minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(value));
+    const formatNumber = (value, digits=2) => new Intl.NumberFormat('ru-RU', {minimumFractionDigits:digits,maximumFractionDigits:digits}).format(Number(value || 0));
     const formatDate = (value) => {
       if (!value) return 'дата не указана';
       const raw = String(value).replace(' ', 'T');
       const date = new Date(raw.length === 10 ? `${raw}T00:00:00` : raw);
       return Number.isNaN(date.getTime()) ? String(value) : new Intl.DateTimeFormat('ru-RU', {dateStyle:'medium', ...(raw.length > 10 ? {timeStyle:'short'} : {})}).format(date);
     };
-    const isoDate = (date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
     const setApiStatus = (state, label) => {
       byId('api-status-text').textContent = label;
       byId('api-status-dot').className = `dot ${state}`;
     };
+
     async function fetchJson(url) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
+      const timeout = setTimeout(() => controller.abort(), 20000);
       try {
         const response = await fetch(url, {headers:{Accept:'application/json'}, signal:controller.signal, cache:'no-store'});
         if (!response.ok) throw new Error(`MOEX ISS: HTTP ${response.status}`);
         return await response.json();
       } catch (error) {
-        if (error.name === 'AbortError') throw new Error('MOEX ISS не ответил за 15 секунд. Повторите попытку.');
+        if (error.name === 'AbortError') throw new Error('MOEX ISS не ответил за 20 секунд. Повторите попытку.');
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    async function fetchApi(path) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      try {
+        const response = await fetch(`${API_BASE}${path}`, {
+          method:'GET', headers:{Accept:'application/json'}, signal:controller.signal, cache:'no-store'
+        });
+        let payload;
+        try { payload = await response.json(); } catch { throw new Error(`API вернул не JSON (HTTP ${response.status}).`); }
+        if (!response.ok || payload?.ok === false) throw new Error(payload?.error || `API: HTTP ${response.status}`);
+        return payload;
+      } catch (error) {
+        if (error.name === 'AbortError') throw new Error('API не ответил за 12 секунд.');
         throw error;
       } finally {
         clearTimeout(timeout);
@@ -355,6 +397,131 @@
       const node = byId('search-message');
       node.textContent = message;
       node.classList.toggle('error', isError);
+    }
+
+    function emptyRow(colspan, message, detail='') {
+      return `<tr><td class="table-empty" colspan="${colspan}">${escapeHtml(message)}${detail ? `<span>${escapeHtml(detail)}</span>` : ''}</td></tr>`;
+    }
+
+    function renderQuoteCache(quotes) {
+      const host = byId('quote-cache-body');
+      const count = byId('quote-cache-count');
+      count.textContent = `${quotes.length} ${quotes.length === 1 ? 'котировка' : 'котировок'}`;
+      if (!quotes.length) {
+        host.innerHTML = emptyRow(5, 'В общей базе пока нет котировок.', 'Запустите workflow синхронизации MOEX ISS.');
+        byId('quote-cache-updated').textContent = 'Снимки котировок ещё не поступали.';
+        return;
+      }
+      host.innerHTML = quotes.map((quote) => {
+        const fresh = !quote.stale;
+        const statusText = fresh ? 'Данные свежие' : 'Требуется обновление';
+        return `<tr>
+          <td><strong>${escapeHtml(quote.company_name || quote.ticker)}</strong><span>${escapeHtml(quote.ticker)}</span></td>
+          <td><strong>${formatRub(quote.last_price)}</strong></td>
+          <td>${escapeHtml(quote.trading_date ? formatDate(quote.trading_date) : 'Не указана')}</td>
+          <td>${escapeHtml(quote.quote_time || '—')}</td>
+          <td class="status-cell ${fresh ? 'table-positive' : 'table-negative'}">${statusText}</td>
+        </tr>`;
+      }).join('');
+      const newest = quotes.map(q => Date.parse(q.fetched_at)).filter(Number.isFinite).sort((a,b)=>b-a)[0];
+      byId('quote-cache-updated').textContent = newest
+        ? `Последнее получение данных сервером: ${formatDate(new Date(newest).toISOString())}. Метка «свежие» означает, что снимок получен менее 30 минут назад; это не гарантия текущей биржевой сессии.`
+        : 'Время получения данных не указано.';
+    }
+
+    function renderTradeRows(trades, hostId, colspan, includeAmount=false) {
+      const host = byId(hostId);
+      if (!trades.length) {
+        host.innerHTML = emptyRow(colspan, 'Сделок пока нет.', 'Журнал заполнится после включения виртуальных покупок и продаж.');
+        return;
+      }
+      host.innerHTML = trades.map((trade) => {
+        const side = trade.side === 'BUY' ? 'Покупка' : trade.side === 'SELL' ? 'Продажа' : String(trade.side || '—');
+        const color = trade.side === 'BUY' ? 'table-positive' : trade.side === 'SELL' ? 'table-negative' : '';
+        const base = `<td>${escapeHtml(formatDate(trade.created_at))}</td><td>${escapeHtml(trade.participant || 'Участник')}</td><td class="${color}">${side}</td><td><strong>${escapeHtml(trade.company_name || trade.ticker)}</strong><div class="table-secondary">${escapeHtml(trade.ticker)}</div></td><td>${formatNumber(trade.quantity_shares,0)}</td><td>${formatRub(trade.price_per_share)}</td>`;
+        return `<tr>${base}${includeAmount ? `<td>${formatRub(trade.gross_amount)}</td>` : ''}</tr>`;
+      }).join('');
+    }
+
+    function renderPositions(portfolio) {
+      const host = byId('portfolio-positions-body');
+      const positions = Array.isArray(portfolio.positions) ? portfolio.positions : [];
+      byId('portfolio-position-count').textContent = `${positions.length} позиций`;
+      if (!positions.length) {
+        host.innerHTML = emptyRow(7, 'В портфеле пока нет акций.', 'Котировки уже загружены, но виртуальные сделки ещё не включены.');
+        return;
+      }
+      host.innerHTML = positions.map((position) => {
+        const profit = position.unrealized_profit;
+        const profitClass = profit > 0 ? 'table-positive' : profit < 0 ? 'table-negative' : '';
+        return `<tr>
+          <td><strong>${escapeHtml(position.company_name)}</strong></td>
+          <td>${escapeHtml(position.ticker)}</td>
+          <td>${formatNumber(position.quantity_shares,0)}</td>
+          <td>${formatRub(position.average_cost)}</td>
+          <td>${formatRub(position.last_price)}</td>
+          <td>${formatRub(position.market_value)}</td>
+          <td class="${profitClass}">${formatRub(profit)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    function renderAllocation(portfolio) {
+      const total = Number(portfolio.estimated_total_value || portfolio.initial_cash || 0);
+      const cash = Number(portfolio.cash_balance || 0);
+      const stocks = Number(portfolio.market_value || 0);
+      const stockPct = total > 0 ? Math.max(0, Math.min(100, stocks / total * 100)) : 0;
+      const cashPct = total > 0 ? Math.max(0, Math.min(100, cash / total * 100)) : 0;
+      byId('allocation-donut').style.background = `conic-gradient(var(--accent) 0% ${stockPct}%, rgba(130,146,174,.22) ${stockPct}% 100%)`;
+      byId('allocation-donut-inner').innerHTML = `Акции<br>${formatNumber(stockPct,1)}%`;
+      byId('allocation-legend').innerHTML = `
+        <div class="legend-row"><span class="legend-label"><i class="legend-dot"></i>Акции</span><b>${formatNumber(stockPct,1)}%</b></div>
+        <div class="legend-row"><span class="legend-label"><i class="legend-dot" style="background:#9de56b"></i>Денежные средства</span><b>${formatNumber(cashPct,1)}%</b></div>`;
+      byId('allocation-note').textContent = stocks > 0 ? `Рыночная стоимость акций: ${formatRub(stocks)}.` : 'Сейчас 100% капитала остаётся в денежных средствах.';
+    }
+
+    function renderDashboard(health, portfolio, trades, quotes) {
+      const total = portfolio.estimated_total_value ?? portfolio.initial_cash ?? health.initial_cash;
+      byId('metric-total-value').textContent = formatRub(total);
+      byId('metric-total-note').textContent = portfolio.valuation_complete ? 'Денежные средства + рыночная стоимость акций' : `Не оценено позиций: ${portfolio.unpriced_positions || 0}`;
+      byId('metric-cash').textContent = formatRub(portfolio.cash_balance ?? health.cash_balance);
+      const ret = portfolio.return_percent;
+      byId('metric-return').textContent = ret == null ? '—' : `${ret >= 0 ? '+' : ''}${formatNumber(ret)}%`;
+      byId('metric-return').className = `metric-value ${ret > 0 ? 'positive' : ret < 0 ? 'negative' : ''}`;
+      byId('metric-return-note').textContent = ret == null ? 'Оценка неполная: проверьте цены позиций' : 'Относительно начального виртуального капитала';
+      const tradeCount = Number(health.table_counts?.trades || trades.length);
+      byId('metric-trades').textContent = String(tradeCount);
+      byId('recent-trades-count').textContent = `${tradeCount} операций`;
+      byId('all-trades-count').textContent = `${tradeCount} операций`;
+      renderQuoteCache(quotes);
+      renderTradeRows(trades.slice(0,5), 'latest-trades-body', 6, false);
+      renderTradeRows(trades, 'all-trades-body', 7, true);
+      renderPositions(portfolio);
+      renderAllocation(portfolio);
+      setApiStatus('live', `D1 · общая база подключена · ${quotes.length} котировок`);
+      dashboardData = {health, portfolio, trades, quotes};
+    }
+
+    async function loadDashboardData() {
+      try {
+        const [health, portfolio, trades, quotes] = await Promise.all([
+          fetchApi('/api/health'),
+          fetchApi('/api/portfolio'),
+          fetchApi('/api/trades?limit=100'),
+          fetchApi('/api/quotes?limit=100'),
+        ]);
+        renderDashboard(health, portfolio, trades.trades || [], quotes.quotes || []);
+        return true;
+      } catch (error) {
+        setApiStatus('error', `Ошибка общей базы: ${error.message}`);
+        byId('quote-cache-body').innerHTML = emptyRow(5, 'Не удалось загрузить котировки из общей базы.', error.message);
+        byId('quote-cache-count').textContent = 'Ошибка API';
+        byId('metric-total-value').textContent = 'Нет данных';
+        byId('metric-cash').textContent = 'Нет данных';
+        byId('metric-return').textContent = '—';
+        byId('metric-trades').textContent = '—';
+        return false;
+      }
     }
 
     function renderSearchResults(items) {
@@ -417,7 +584,7 @@
     async function getCandles(ticker) {
       const today = new Date();
       const from = `${currentYear-1}-12-01`;
-      const till = isoDate(today);
+      const till = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
       const all = [];
       const pageSize = 100;
       for (let page=0; page<12; page++) {
@@ -472,7 +639,7 @@
           }).map((row) => String(valueOf(row,'secid') || '').toUpperCase()).filter(Boolean);
           tickers = [...new Set([ticker.toUpperCase(), ...candidates])].slice(0,8);
         } catch (_) {
-          // Если поиск исторических идентификаторов недоступен, используем текущий тикер.
+          // If the historical identifier lookup fails, query the current ticker only.
         }
       }
       const results = await Promise.allSettled(tickers.map(async (id) => {
@@ -519,90 +686,94 @@
       selectedTicker = normalized;
       byId('search-results').hidden = true;
       byId('instrument-name').textContent = displayName || normalized;
-      byId('instrument-meta').textContent = `Загрузка справки и котировки для ${normalized}…`;
+      byId('instrument-meta').textContent = `Загрузка справки и снимка общей базы для ${normalized}…`;
       byId('quote-price').textContent = 'Загрузка…';
       byId('ytd-value').textContent = 'Загрузка…';
       byId('dividend-count').textContent = '…';
       byId('dividend-state').textContent = 'Загружаем историю дивидендов…';
       byId('dividend-events').innerHTML = '';
       byId('market-data-label').textContent = 'Загрузка…';
-      setSearchMessage(`Получаем рыночные данные по ${normalized}…`);
-      try {
-        const quoteUrl = `${MOEX_BASE}/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(normalized)}.json?iss.meta=off&iss.only=securities,marketdata`;
-        const quoteJson = await fetchJson(quoteUrl);
-        const securities = tableRows(quoteJson.securities);
-        const marketRows = tableRows(quoteJson.marketdata);
-        const security = securities.find(row => String(valueOf(row,'secid') || '').toUpperCase() === normalized) || securities[0] || {};
-        const market = marketRows.find(row => String(valueOf(row,'secid') || '').toUpperCase() === normalized) || marketRows[0] || {};
-        const name = displayName || valueOf(security,'shortname','secname','name') || normalized;
-        const board = valueOf(market,'boardid') || valueOf(security,'boardid') || 'TQBR';
-        const last = numberOrNull(valueOf(market,'last'));
-        const marketPrice = numberOrNull(valueOf(market,'marketprice','lcurrentprice'));
-        const candlesPromise = getCandles(normalized);
-        const isin = String(valueOf(security,'isin') || '').trim();
-        const dividendsPromise = getDividendHistory(normalized, isin);
-        const [candlesResult, dividendsResult] = await Promise.allSettled([candlesPromise, dividendsPromise]);
-        const candles = candlesResult.status === 'fulfilled' ? candlesResult.value : [];
-        const dividends = dividendsResult.status === 'fulfilled' ? dividendsResult.value : {events:[],attempted:1,failed:1};
+      setSearchMessage(`Получаем данные ${normalized} из общей базы и справочника MOEX ISS…`);
 
-        const fallbackClose = candles.length ? candles[candles.length-1].close : null;
-        const price = last ?? marketPrice ?? fallbackClose;
-        const priceSource = last !== null ? 'LAST — последняя сделка в ответе MOEX' : marketPrice !== null ? 'MARKETPRICE — расчётная рыночная цена MOEX' : fallbackClose !== null ? 'Последнее дневное закрытие; текущая LAST недоступна' : 'В ответе MOEX нет доступной цены';
-        byId('instrument-name').textContent = name;
-        byId('instrument-meta').textContent = `Тикер ${normalized}${isin ? ` · ISIN ${isin}` : ''} · источник MOEX ISS`;
-        byId('instrument-board').textContent = `Режим ${board}`;
-        byId('quote-price').textContent = formatRub(price);
-        const updateTime = valueOf(market,'updatetime','lastupdatetime','lasttradetime','tradetime','time');
-        byId('quote-time').textContent = `${priceSource}${updateTime ? ` · время обновления: ${formatDate(updateTime)}` : ''}`;
+      const metadataPromise = fetchJson(`${MOEX_BASE}/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(normalized)}.json?iss.meta=off&iss.only=securities,marketdata`);
+      const quotePromise = fetchApi(`/api/quote?ticker=${encodeURIComponent(normalized)}`);
+      const candlesPromise = getCandles(normalized);
+      const [metadataResult, quoteResult, candlesResult] = await Promise.allSettled([metadataPromise, quotePromise, candlesPromise]);
 
-        const yearStart = `${currentYear}-01-01`;
-        const baseline = [...candles].filter(row => row.date < yearStart).at(-1);
-        const thisYear = candles.filter(row => row.date >= yearStart);
-        const latestYearCandle = thisYear.at(-1);
-        const referencePrice = price ?? latestYearCandle?.close ?? null;
-        if (baseline && baseline.close > 0 && referencePrice !== null) {
-          const ytd = (referencePrice / baseline.close - 1) * 100;
-          byId('ytd-value').textContent = `${ytd >= 0 ? '+' : ''}${formatNumber(ytd)}%`;
-          byId('ytd-value').className = `quote-value ${ytd >= 0 ? 'positive' : 'negative'}`;
-          byId('ytd-note').textContent = `От закрытия ${formatDate(baseline.date)} (${formatNumber(baseline.close,2)} ₽)`;
-        } else {
-          byId('ytd-value').textContent = 'Нет данных';
-          byId('ytd-value').className = 'quote-value';
-          byId('ytd-note').textContent = 'Не удалось получить цену закрытия на конец предыдущего года и текущую цену.';
-        }
-        renderChart(candles);
-        if (dividendsResult.status === 'fulfilled') renderDividends(dividends);
-        else {
-          byId('dividend-count').textContent = '—';
-          byId('dividend-year-note').textContent = 'История не загружена';
-          byId('dividend-state').textContent = `Не удалось получить историю дивидендов: ${dividendsResult.reason?.message || 'ошибка запроса'}`;
-        }
-        const candlesLast = candles.at(-1)?.date;
-        byId('market-data-label').textContent = `MOEX ISS · ${candles.length} свечей`;
-        setSearchMessage(`Данные по ${normalized} загружены. Последняя доступная дневная свеча: ${candlesLast ? formatDate(candlesLast) : 'не получена'}.`);
-        setApiStatus('live','MOEX ISS · данные загружены');
-        lastLoadedData = {ticker:normalized, security, market, candles, dividends};
-      } catch (error) {
-        byId('quote-price').textContent = 'Нет данных';
-        byId('ytd-value').textContent = 'Нет данных';
-        byId('instrument-meta').textContent = `Не удалось загрузить данные по ${normalized}: ${error.message}`;
-        byId('market-data-label').textContent = 'Ошибка MOEX ISS';
-        setSearchMessage(`Ошибка загрузки ${normalized}: ${error.message}`, true);
-        setApiStatus('error','Ошибка подключения к MOEX ISS');
+      const metadata = metadataResult.status === 'fulfilled' ? metadataResult.value : {};
+      const securities = tableRows(metadata.securities);
+      const marketRows = tableRows(metadata.marketdata);
+      const security = securities.find(row => String(valueOf(row,'secid') || '').toUpperCase() === normalized) || securities[0] || {};
+      const market = marketRows.find(row => String(valueOf(row,'secid') || '').toUpperCase() === normalized) || marketRows[0] || {};
+      const cachedQuote = quoteResult.status === 'fulfilled' ? quoteResult.value : null;
+      const name = displayName || valueOf(security,'shortname','secname','name') || cachedQuote?.company_name || normalized;
+      const board = valueOf(market,'boardid') || valueOf(security,'boardid') || 'TQBR';
+      const candles = candlesResult.status === 'fulfilled' ? candlesResult.value : [];
+      const isin = String(valueOf(security,'isin') || '').trim();
+
+      byId('instrument-name').textContent = name;
+      byId('instrument-meta').textContent = `Тикер ${normalized}${isin ? ` · ISIN ${isin}` : ''} · цена из общей базы Cloudflare D1`;
+      byId('instrument-board').textContent = `Режим ${board}`;
+
+      const price = cachedQuote?.last_price ?? null;
+      byId('quote-price').textContent = price === null ? 'Нет в базе' : formatRub(price);
+      if (cachedQuote) {
+        const tradingDate = cachedQuote.trading_date ? formatDate(cachedQuote.trading_date) : 'дата не указана';
+        const freshness = cachedQuote.stale ? ' · снимок старше 30 минут' : '';
+        byId('quote-time').textContent = `MOEX ISS · торги ${tradingDate} · время ${cachedQuote.quote_time || 'не указано'}${freshness}`;
+      } else {
+        byId('quote-time').textContent = 'Для этой бумаги ещё нет синхронизированной котировки в общей базе D1.';
       }
+
+      const yearStart = `${currentYear}-01-01`;
+      const baseline = [...candles].filter(row => row.date < yearStart).at(-1);
+      if (baseline && baseline.close > 0 && price !== null) {
+        const ytd = (price / baseline.close - 1) * 100;
+        byId('ytd-value').textContent = `${ytd >= 0 ? '+' : ''}${formatNumber(ytd)}%`;
+        byId('ytd-value').className = `quote-value ${ytd >= 0 ? 'positive' : 'negative'}`;
+        byId('ytd-note').textContent = `От закрытия ${formatDate(baseline.date)} (${formatNumber(baseline.close,2)} ₽)`;
+      } else {
+        byId('ytd-value').textContent = 'Нет данных';
+        byId('ytd-value').className = 'quote-value';
+        byId('ytd-note').textContent = price === null
+          ? 'Нет синхронизированной цены в общей базе; дождитесь загрузки этого тикера.'
+          : 'Не удалось получить цену закрытия на конец предыдущего года.';
+      }
+
+      renderChart(candles);
+      const dividendsPromise = getDividendHistory(normalized, isin);
+      const dividendsResult = await Promise.allSettled([dividendsPromise]);
+      if (dividendsResult[0].status === 'fulfilled') renderDividends(dividendsResult[0].value);
+      else {
+        byId('dividend-count').textContent = '—';
+        byId('dividend-year-note').textContent = 'История не загружена';
+        byId('dividend-state').textContent = `Не удалось получить историю дивидендов: ${dividendsResult[0].reason?.message || 'ошибка запроса'}`;
+      }
+
+      const candleLast = candles.at(-1)?.date;
+      byId('market-data-label').textContent = `D1 · ${cachedQuote ? `снимок ${cachedQuote.trading_date || 'без даты'}` : 'котировки нет'} · ${candles.length} свечей`;
+      const detailsErrors = [];
+      if (quoteResult.status === 'rejected') detailsErrors.push(`общая база: ${quoteResult.reason?.message || 'нет ответа'}`);
+      if (candlesResult.status === 'rejected') detailsErrors.push(`история: ${candlesResult.reason?.message || 'нет ответа'}`);
+      if (metadataResult.status === 'rejected') detailsErrors.push('справочник MOEX ISS временно недоступен');
+      setSearchMessage(`Инструмент ${normalized}. Цена — из общей базы D1; последняя дневная свеча: ${candleLast ? formatDate(candleLast) : 'не получена'}.${detailsErrors.length ? ` Примечание: ${detailsErrors.join('; ')}.` : ''}`);
+      setApiStatus('live', `D1 · общая база${cachedQuote ? ' · котировка найдена' : ' · котировка не синхронизирована'}`);
+      lastLoadedData = {ticker:normalized, security, market, cachedQuote, candles};
     }
 
     byId('search-instrument').addEventListener('click', () => searchInstrument(byId('instrument-query').value));
     byId('instrument-query').addEventListener('keydown', (event) => { if (event.key === 'Enter') searchInstrument(byId('instrument-query').value); });
-    byId('refresh-instrument').addEventListener('click', () => loadInstrument(selectedTicker));
+    byId('refresh-instrument').addEventListener('click', async () => { await loadDashboardData(); await loadInstrument(selectedTicker); });
     byId('search-results').addEventListener('click', (event) => {
       const button = event.target.closest('[data-select-ticker]');
       if (button) loadInstrument(button.dataset.selectTicker, button.dataset.selectName || '');
     });
     document.querySelectorAll('[data-ticker]').forEach((button) => button.addEventListener('click', () => loadInstrument(button.dataset.ticker)));
 
-    // Загружаем SBER как пример, чтобы после публикации страница показывала реальные данные сразу.
-    loadInstrument('SBER', 'Сбербанк');
+    (async function initDashboard() {
+      await loadDashboardData();
+      await loadInstrument('SBER', 'Сбербанк');
+    })();
   </script>
 
 </body>

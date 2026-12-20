@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Диагностика подключения публичного сайта к MOEX ISS API">
+  <title>MOEX ISS — проверка подключения</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b1020;--panel:#111a2d;--panel2:#151f35;--line:rgba(167,187,221,.15);--text:#eef4ff;--muted:#91a1bd;--green:#9de56b;--blue:#79b8ff;--red:#ff8c8c;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(850px 460px at 85% -10%,rgba(56,112,159,.18),transparent 60%),var(--bg);color:var(--text)}
+    main{width:min(980px,calc(100% - 32px));margin:0 auto;padding:34px 0 56px}.brand{display:flex;align-items:center;gap:12px;margin-bottom:26px}.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(145deg,#b8f58f,#68bc62);color:#102015;display:grid;place-items:center;font-size:20px;font-weight:900}.eyebrow{color:var(--green);font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}.brand small{display:block;color:var(--muted);font-size:11px;margin-top:3px}h1{font-size:clamp(25px,4vw,36px);letter-spacing:-.04em;margin:0 0 9px}.lead{color:var(--muted);font-size:13px;line-height:1.6;max-width:720px;margin:0 0 22px}.panel{background:linear-gradient(155deg,rgba(23,34,57,.95),rgba(15,24,42,.96));border:1px solid var(--line);border-radius:18px;padding:20px;margin-top:15px}.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.muted{color:var(--muted)}.small{font-size:11px}.button{border:0;border-radius:11px;padding:12px 17px;background:var(--green);color:#12200f;font-weight:800;cursor:pointer}.button:disabled{opacity:.55;cursor:wait}.pill{border:1px solid var(--line);padding:7px 10px;border-radius:999px;font-size:10px;color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}.metric{background:rgba(255,255,255,.025);border:1px solid var(--line);border-radius:13px;padding:14px;min-width:0}.metric .label{font-size:10px;color:var(--muted)}.metric .value{font-size:21px;font-weight:750;margin-top:8px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.metric .foot{font-size:10px;color:var(--muted);margin-top:5px;line-height:1.45}.ok{color:var(--green)}.bad{color:var(--red)}.blue{color:var(--blue)}h2{font-size:14px;margin:0 0 10px}.result{padding:12px 13px;border:1px solid var(--line);border-radius:12px;margin-top:9px;background:rgba(255,255,255,.02)}.result strong{font-size:12px}.result p{font-size:11px;line-height:1.5;color:var(--muted);margin:5px 0 0;overflow-wrap:anywhere}.code{font:11px ui-monospace,SFMono-Regular,Consolas,monospace;color:#c5d5ef;white-space:pre-wrap;overflow-wrap:anywhere;background:#0a1222;border-radius:10px;padding:12px;margin-top:10px;max-height:240px;overflow:auto}.footer{font-size:10px;color:var(--muted);line-height:1.6;margin:18px 3px}.spinner{display:inline-block;width:11px;height:11px;border:2px solid rgba(0,0,0,.2);border-top-color:#12200f;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-1px;margin-right:6px}@keyframes spin{to{transform:rotate(360deg)}}
+    @media(max-width:700px){.grid{grid-template-columns:1fr}.panel{padding:16px}.row{align-items:flex-start}}
+  </style>
+</head>
+<body>
+<main>
+  <div class="brand"><div class="logo">M</div><div><div style="font-weight:800">MOEX Paper Portfolio</div><small>Проверка связи с Московской биржей</small></div></div>
+  <div class="eyebrow">Этап 2 · Диагностика API</div>
+  <h1>Проверка MOEX ISS из GitHub Pages</h1>
+  <p class="lead">Эта отдельная страница проверяет, может ли JavaScript вашего публичного сайта загружать данные MOEX ISS напрямую. Она проверит поиск бумаги, последнюю доступную котировку и дневные свечи. Основной дашборд пока не изменяется.</p>
+
+  <section class="panel">
+    <div class="row">
+      <div><h2 style="margin-bottom:5px">Тестовый инструмент: Сбербанк (SBER)</h2><div class="small muted">Проверка выполняется из браузера, с домена GitHub Pages.</div></div>
+      <button class="button" id="run">Проверить подключение</button>
+    </div>
+    <div id="overall" class="result" aria-live="polite"><strong>Ожидание запуска</strong><p>Нажмите «Проверить подключение». Обычно проверка завершается за несколько секунд.</p></div>
+    <div class="grid">
+      <div class="metric"><div class="label">Последняя доступная цена</div><div class="value" id="price">—</div><div class="foot" id="quote-time">Ожидает проверки</div></div>
+      <div class="metric"><div class="label">Доходность с начала года</div><div class="value" id="ytd">—</div><div class="foot" id="ytd-note">Нужны свечи до и после начала года</div></div>
+      <div class="metric"><div class="label">Исторические свечи</div><div class="value" id="candles-count">—</div><div class="foot" id="candles-note">Дневной интервал</div></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Результаты диагностики</h2>
+    <div id="search-result" class="result"><strong>1. Поиск инструмента</strong><p>Ещё не запускался.</p></div>
+    <div id="quote-result" class="result"><strong>2. Текущие рыночные данные</strong><p>Ещё не запускались.</p></div>
+    <div id="candles-result" class="result"><strong>3. История дневных свечей</strong><p>Ещё не запускались.</p></div>
+  </section>
+
+  <section class="panel">
+    <h2>Технические сведения</h2>
+    <div class="small muted">Если запрос не пройдёт, здесь будет текст ошибки. Ошибка «Failed to fetch» из браузера часто связана с CORS или сетевым доступом; в таком случае запросы нужно будет перенести через серверный слой, например Cloudflare Worker.</div>
+    <div id="details" class="code">Диагностика ещё не запускалась.</div>
+  </section>
+  <div class="footer">Учебный проект. Эта страница только читает общедоступные данные и не отправляет заявки на биржу. Рыночные данные могут поступать с задержкой. Условия публичного отображения и распространения данных MOEX необходимо проверить отдельно.</div>
+</main>
+<script>
+  const BASE = 'https://iss.moex.com/iss';
+  const $ = (id) => document.getElementById(id);
+  const now = new Date();
+  const year = now.getFullYear();
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const historyFrom = `${year-1}-12-01`;
+  const historyTill = iso(now);
+  const lower = (v) => String(v ?? '').toLowerCase();
+  function rows(block) {
+    if (!block || !Array.isArray(block.columns) || !Array.isArray(block.data)) return [];
+    return block.data.map((values) => Object.fromEntries(block.columns.map((column, i) => [lower(column), values[i] ?? null])));
+  }
+  function firstValue(obj, names) {
+    for (const name of names) {
+      const value = obj?.[lower(name)];
+      if (value !== null && value !== undefined && value !== '') return value;
+    }
+    return null;
+  }
+  function money(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? new Intl.NumberFormat('ru-RU', {style:'currency',currency:'RUB',maximumFractionDigits:4}).format(n) : 'Нет значения';
+  }
+  function dateText(value) {
+    if (!value) return 'время в ответе не найдено';
+    const parsed = new Date(String(value).replace(' ', 'T'));
+    return Number.isNaN(parsed.getTime()) ? String(value) : new Intl.DateTimeFormat('ru-RU',{dateStyle:'medium',timeStyle:'medium'}).format(parsed);
+  }
+  async function getJson(url) {
+    const response = await fetch(url, {headers:{'Accept':'application/json'}});
+    if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    return await response.json();
+  }
+  function success(id, title, body) {
+    $(id).innerHTML = `<strong class="ok">✓ ${title}</strong><p>${body}</p>`;
+  }
+  function failure(id, title, error) {
+    $(id).innerHTML = `<strong class="bad">✕ ${title}</strong><p>${String(error?.message || error)}</p>`;
+  }
+  function detail(label, value) { return `${label}: ${value}`; }
+
+  async function runTests() {
+    const button = $('run');
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner"></span>Проверяем…';
+    $('overall').innerHTML = '<strong class="blue">Выполняются запросы к MOEX ISS…</strong><p>Проверяем доступность API из браузера.</p>';
+    ['price','ytd','candles-count'].forEach(id => $(id).textContent = '…');
+    $('quote-time').textContent = 'Загрузка…'; $('ytd-note').textContent = 'Загрузка…'; $('candles-note').textContent = 'Загрузка…';
+    const log = [];
+    const outcomes = [];
+
+    const searchUrl = `${BASE}/securities.json?q=${encodeURIComponent('Сбербанк')}&iss.meta=off`;
+    const quoteUrl = `${BASE}/engines/stock/markets/shares/boards/TQBR/securities/SBER.json?iss.meta=off&iss.only=securities,marketdata`;
+    const candlesUrl = `${BASE}/engines/stock/markets/shares/boards/TQBR/securities/SBER/candles.json?from=${historyFrom}&till=${historyTill}&interval=24&iss.meta=off`;
+
+    const searchTask = (async () => {
+      try {
+        const json = await getJson(searchUrl);
+        const found = rows(json.securities);
+        const sber = found.filter(r => lower(firstValue(r,['secid'])) === 'sber').slice(0,3);
+        const preview = (sber.length ? sber : found.slice(0,5)).map(r => `${firstValue(r,['secid']) || '—'} — ${firstValue(r,['shortname','name']) || 'название не найдено'}`).join('; ');
+        success('search-result','Поиск инструмента: запрос выполнен',`Получено строк: ${found.length}. Результаты: ${preview || 'поиск не вернул строк'}.`);
+        outcomes.push({name:'Поиск',ok:true,count:found.length});
+        log.push(detail('Search URL',searchUrl),detail('Search columns',json.securities?.columns?.join(', ') || 'нет блока securities'));
+      } catch (error) {
+        failure('search-result','Поиск инструмента не выполнен',error);
+        outcomes.push({name:'Поиск',ok:false,error:String(error.message || error)});
+        log.push(detail('Search error',error.message || error));
+      }
+    })();
+
+    const quoteTask = (async () => {
+      try {
+        const json = await getJson(quoteUrl);
+        const quoteRows = rows(json.marketdata);
+        const securityRows = rows(json.securities);
+        const quote = quoteRows[0] || {};
+        const security = securityRows[0] || {};
+        const last = firstValue(quote,['last']);
+        const update = firstValue(quote,['updatetime','lastupdatetime','lasttradetime','tradetime']);
+        $('price').textContent = last === null ? 'Нет значения' : money(last);
+        $('quote-time').textContent = update ? `Время обновления: ${dateText(update)}` : `Поле времени обновления не найдено; режим: ${firstValue(quote,['boardid']) || 'неизвестен'}`;
+        success('quote-result','Текущие данные: запрос выполнен',`Строк marketdata: ${quoteRows.length}. LAST: ${last ?? 'не заполнено'}. Поля ответа: ${(json.marketdata?.columns || []).join(', ') || 'не найдены'}. Бумага: ${firstValue(security,['shortname','name']) || 'SBER'}.`);
+        outcomes.push({name:'Котировка',ok:true,last,update});
+        log.push(detail('Quote URL',quoteUrl),detail('Marketdata columns',json.marketdata?.columns?.join(', ') || 'нет блока marketdata'),detail('Marketdata row',JSON.stringify(quote)));
+      } catch (error) {
+        failure('quote-result','Получение котировки не выполнено',error);
+        $('price').textContent = 'Ошибка'; $('quote-time').textContent = 'Не удалось получить данные';
+        outcomes.push({name:'Котировка',ok:false,error:String(error.message || error)});
+        log.push(detail('Quote error',error.message || error));
+      }
+    })();
+
+    const candlesTask = (async () => {
+      try {
+        const json = await getJson(candlesUrl);
+        const candleRows = rows(json.candles);
+        $('candles-count').textContent = String(candleRows.length);
+        const dated = candleRows.map(r => ({...r, _date:String(firstValue(r,['begin','end']) || '').slice(0,10), _close:Number(firstValue(r,['close']))})).filter(r => r._date && Number.isFinite(r._close));
+        const baseline = dated.filter(r => r._date < `${year}-01-01`).at(-1);
+        const latestThisYear = dated.filter(r => r._date >= `${year}-01-01`).at(-1);
+        if (baseline && latestThisYear) {
+          const change = (latestThisYear._close / baseline._close - 1) * 100;
+          $('ytd').textContent = `${change >= 0 ? '+' : ''}${change.toFixed(2).replace('.',',')}%`;
+          $('ytd').className = 'value ' + (change >= 0 ? 'ok' : 'bad');
+          $('ytd-note').textContent = `По закрытиям: ${baseline._date} → ${latestThisYear._date}`;
+        } else {
+          $('ytd').textContent = 'Недостаточно данных';
+          $('ytd-note').textContent = `Свечи: ${dated.length}; базовая дата нужна до ${year}-01-01`;
+        }
+        const cols = json.candles?.columns || [];
+        const lastCandle = dated.at(-1);
+        success('candles-result','Дневные свечи: запрос выполнен',`Строк получено: ${candleRows.length}. Поля: ${cols.join(', ') || 'не найдены'}. Последняя свеча: ${lastCandle?._date || 'нет'}. Диапазон запроса: ${historyFrom} — ${historyTill}.`);
+        outcomes.push({name:'Свечи',ok:true,count:candleRows.length,baseline:baseline?._date || null,lastDate:lastCandle?._date || null});
+        log.push(detail('Candles URL',candlesUrl),detail('Candles columns',cols.join(', ') || 'нет блока candles'),detail('First candle row',JSON.stringify(candleRows[0] || null)),detail('Last candle row',JSON.stringify(candleRows.at(-1) || null)));
+      } catch (error) {
+        failure('candles-result','Получение свечей не выполнено',error);
+        $('candles-count').textContent = 'Ошибка'; $('candles-note').textContent = 'Не удалось загрузить свечи'; $('ytd').textContent = 'Ошибка';
+        outcomes.push({name:'Свечи',ok:false,error:String(error.message || error)});
+        log.push(detail('Candles error',error.message || error));
+      }
+    })();
+
+    await Promise.all([searchTask,quoteTask,candlesTask]);
+    const passed = outcomes.filter(x => x.ok).length;
+    const allGood = passed === outcomes.length;
+    $('overall').innerHTML = allGood
+      ? `<strong class="ok">✓ Проверка завершена: ${passed} из ${outcomes.length} запросов успешны</strong><p>Браузер получил ответы MOEX ISS. Следующий шаг — перенести загрузку котировок в основной дашборд.</p>`
+      : `<strong class="bad">Проверка завершена: ${passed} из ${outcomes.length} запросов успешны</strong><p>Смотрите подробности ниже. Если ошибка похожа на Failed to fetch, проверим CORS/сеть и при необходимости используем серверный прокси.</p>`;
+    $('details').textContent = [
+      `Дата браузера: ${iso(now)}`,
+      `Период свечей: ${historyFrom} — ${historyTill}`,
+      ...log,
+      '',
+      'Итог:',
+      ...outcomes.map(x => `${x.ok ? 'OK' : 'ERROR'} — ${x.name}: ${JSON.stringify(x)}`)
+    ].join('\n');
+    button.disabled = false;
+    button.textContent = 'Проверить ещё раз';
+  }
+  $('run').addEventListener('click',runTests);
+</script>
+</body>
+</html>

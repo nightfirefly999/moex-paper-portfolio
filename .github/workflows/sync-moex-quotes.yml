@@ -7,6 +7,16 @@ on:
         description: "Comma-separated MOEX tickers on TQBR"
         required: true
         default: "SBER,GAZP,LKOH,YDEX,TATN"
+  # MOEX weekday sessions (Moscow time UTC+3): approximately 06:50–23:50.
+  # GitHub Actions cron uses UTC. Poll every 15 minutes during the broad session window.
+  # Weekend supplementary stock sessions generally run 09:50–19:00 Moscow time.
+  schedule:
+    - cron: "*/15 4-20 * * 1-5"
+    - cron: "*/15 7-15 * * 6,0"
+
+concurrency:
+  group: moex-quotes-sync
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -65,7 +75,7 @@ jobs:
         env:
           WORKER_URL: ${{ secrets.MOEX_WORKER_URL }}
           INGEST_TOKEN: ${{ secrets.MOEX_INGEST_TOKEN }}
-          TICKERS: ${{ inputs.tickers }}
+          TICKERS: ${{ github.event.inputs.tickers || 'SBER,GAZP,LKOH,YDEX,TATN' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -213,6 +223,15 @@ jobs:
                       failures.append(f"{ticker}: no positive LAST price in MOEX ISS response")
                       continue
 
+                  raw_lot_size = security.get("LOTSIZE")
+                  try:
+                      lot_size = int(float(raw_lot_size))
+                  except (TypeError, ValueError):
+                      lot_size = 0
+                  if lot_size <= 0:
+                      failures.append(f"{ticker}: MOEX ISS did not return a valid LOTSIZE; quote skipped to avoid incorrect lot calculations")
+                      continue
+
                   company_name = (
                       security.get("SHORTNAME")
                       or security.get("SECNAME")
@@ -242,12 +261,13 @@ jobs:
                       "ticker": ticker,
                       "company_name": str(company_name),
                       "last_price": price,
+                      "lot_size": lot_size,
                       "quote_time": str(quote_time) if quote_time not in (None, "") else None,
                       "trading_date": trading_date,
                   })
                   print(
                       f"Fetched {ticker}: LAST={price}; time={quote_time}; "
-                      f"date={trading_date}; date_source={date_source or 'unavailable'}"
+                      f"date={trading_date}; date_source={date_source or 'unavailable'}; lot_size={lot_size}"
                   )
               except Exception as exc:
                   failures.append(f"{ticker}: {type(exc).__name__}: {exc}")

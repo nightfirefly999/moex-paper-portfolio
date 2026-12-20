@@ -1,0 +1,46 @@
+name: Sync official issuer dividend histories
+
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: "One or more supported tickers (SBER,LKOH,YDEX)"
+        required: true
+        default: "SBER,LKOH,YDEX"
+  schedule:
+    # Company dividend tables change infrequently; refresh once daily.
+    - cron: "30 5 * * *"
+      timezone: "Europe/Moscow"
+
+concurrency:
+  group: company-dividends-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync-company-dividends:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install HTML parser
+        run: python -m pip install --disable-pip-version-check beautifulsoup4 lxml
+
+      - name: Test issuer table parsers
+        run: python -m unittest discover -s tests -v
+
+      - name: Fetch official issuer dividend tables and send to Cloudflare D1
+        env:
+          WORKER_URL: ${{ secrets.MOEX_WORKER_URL }}
+          INGEST_TOKEN: ${{ secrets.MOEX_INGEST_TOKEN }}
+          TICKERS: ${{ github.event.inputs.tickers || 'SBER,LKOH,YDEX' }}
+        run: python scripts/sync_company_dividends.py

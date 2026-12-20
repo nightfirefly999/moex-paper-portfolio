@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Sync public dividend histories from official issuer investor-relations pages.
 
-Initial scope: SBER, LKOH and YDEX. No MOEX DataMCP token is required.
-Only issuer-published historical tables are parsed; no estimated values/dates are created.
-If a page layout changes or a table cannot be parsed, that ticker is marked error and
-previously stored events are retained.
+v0.12: keeps the existing SBER/LKOH/YDEX/GAZP ingestion model and reads
+Tatneft notices from AZIPI, where the issuer disclosures are publicly accessible.
+Only issuer-published facts are stored; missing payment dates are not inferred.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ import json
 import os
 import re
 import socket
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -24,6 +22,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
+VERSION = "0.12"
 WORKER_URL = (os.environ.get("WORKER_URL") or "").strip().rstrip("/")
 INGEST_TOKEN = (os.environ.get("INGEST_TOKEN") or "").strip()
 
@@ -55,25 +54,20 @@ ISSUERS: dict[str, dict[str, str]] = {
     "TATN": {
         "name": "Татнефть",
         "isin": "RU0009033591",
-        "url": "https://e-disclosure.ru/portal/event.aspx?EventId=GbymqlC2rUG51FKt-CUNUeA-B-B",
-        "source": "Татнефть — сообщения эмитента в системе раскрытия информации",
+        "url": "https://e-disclosure.azipi.ru/messages/4578415/",
+        "source": "Татнефть — сообщения эмитента в системе раскрытия информации (АЗИПИ)",
     },
 }
 
-# Official company notices used only where they state a dated confirmation.
 SBER_2025_PAID_NOTICE = (
     "https://www.sberbank.com/ru/investor-relations/ir/news/article"
     "?blockID=8&lang=ru&newsID=24b07a6f-b365-48a3-952f-7a4c427a7a66"
     "&regionID=77&type=NEWS"
 )
 
-# Verified snapshot of the issuer's own published dividend history page.
-# The Sber page is currently rendered in the browser; GitHub Actions receives a
-# thin HTML shell without the table rows. Keep this explicit, source-linked snapshot
-# as a safe fallback until the issuer exposes stable machine-readable markup.
-# Tuple layout: (year of payment, fiscal year, register date, ordinary dividend/share).
-# The 2021 fiscal-year row is deliberately omitted because the official table reports
-# zero dividend and no register date for that period (it is not a dividend event).
+# Verified snapshot of Sberbank's own dividend-history table. Its public page is
+# hydrated client-side and may return an HTML shell to automated workflows.
+# Tuple layout: (payment year, fiscal year, register date, ordinary dividend/share).
 SBER_OFFICIAL_HISTORY_SNAPSHOT = (
     ("2026", "2025", "20.07.2026", 37.64),
     ("2025", "2024", "18.07.2025", 34.84),
@@ -100,10 +94,7 @@ SBER_OFFICIAL_HISTORY_SNAPSHOT = (
     ("2003", "2002", "10.05.2003", 109.00),
     ("2002", "2001", "06.05.2002", 52.85),
 )
-# Per-period confirmation metadata from Yandex's official investor releases.
-# payment_date is set only where the issuer explicitly reports completion on a date.
-# For the 2025 full-year dividend, the issuer confirms payment in April 2026 but does
-# not state an exact completion day in the cited release, so payment_date stays null.
+
 YANDEX_EVENT_DETAILS: dict[str, dict[str, Any]] = {
     "по результатам 1п24": {
         "event_stage": "paid",
@@ -152,6 +143,11 @@ RU_MONTHS = {
     "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12,
 }
 
+GAZPROM_2025_NOTICE = "https://e-disclosure.azipi.ru/messages/4559168/"
+TATNEFT_2025_PAID_NOTICE = "https://e-disclosure.azipi.ru/messages/4578415/"
+TATNEFT_6M26_PAID_NOTICE = "https://e-disclosure.azipi.ru/messages/4609252/"
+TATNEFT_9M26_RECOMMENDATION = "https://e-disclosure.azipi.ru/messages/4610837/"
+
 
 def clean_text(value: Any) -> str:
     text = str(value or "").replace("\xa0", " ").replace("\u202f", " ")
@@ -193,6 +189,7 @@ def parse_date(value: Any) -> str | None:
 
 
 def get_page(url: str, attempts: int = 3) -> str:
+    """Fetch an issuer page; retry transient failures but not permanent HTTP 4xx."""
     host = urlparse(url).hostname or ""
     allowed_hosts = (
         "sberbank.com", "lukoil.ru", "yandex.ru", "gazprom.ru", "tatneft.ru",
@@ -202,11 +199,13 @@ def get_page(url: str, attempts: int = 3) -> str:
         raise ValueError(f"Refusing non-approved issuer/disclosure URL: {url}")
 
     request = urllib.request.Request(url, headers={
-        "User-Agent": "MOEX-Paper-Portfolio/0.11 (educational dividend-history sync)",
+        "User-Agent": f"MOEX-Paper-Portfolio/{VERSION} (educational dividend-history sync)",
         "Accept": "text/html,application/xhtml+xml",
         "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.7",
     })
     last_error: Exception | None = None
+    retryable_http = {408, 425, 429, 500, 502, 503, 504}
+
     for attempt in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(request, timeout=35) as response:
@@ -217,17 +216,25 @@ def get_page(url: str, attempts: int = 3) -> str:
                 if "html" not in content_type.lower() and b"<html" not in body[:1000].lower():
                     raise RuntimeError(f"Expected HTML from issuer, received {content_type}")
                 return body.decode(response.headers.get_content_charset() or "utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code not in retryable_http:
+                raise RuntimeError(
+                    f"Non-retryable HTTP {exc.code} from {host}; check the official source URL/access"
+                ) from exc
+            last_error = exc
         except (TimeoutError, socket.timeout, urllib.error.URLError, ConnectionError) as exc:
             last_error = exc
-            if attempt == attempts:
-                break
+
+        if attempt < attempts:
             delay = 2 ** attempt
-            print(f"  retry {attempt}/{attempts} in {delay}s: {type(exc).__name__}: {exc}")
+            print(f"  retry {attempt}/{attempts} in {delay}s: {type(last_error).__name__}: {last_error}")
             time.sleep(delay)
-    raise RuntimeError(f"Could not fetch official issuer page: {last_error}")
+
+    raise RuntimeError(f"Could not fetch official issuer page after {attempts} attempt(s): {last_error}")
 
 
 def table_rows(soup: BeautifulSoup):
+    """Yield normalized cells from issuer HTML tables (kept for parser compatibility)."""
     for table in soup.find_all("table"):
         for row in table.find_all("tr"):
             cells = row.find_all(["th", "td"], recursive=False)
@@ -255,6 +262,13 @@ def make_event(
     identity = f"issuer-history|{ticker}|{event_type}|{period.lower()}"
     event_key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     issuer = ISSUERS[ticker]
+    default_status = {
+        "recommended": "Рекомендовано советом директоров",
+        "approved": "Утверждено / указано в официальной истории",
+        "paid": "Выплата подтверждена эмитентом",
+        "partially_paid": "Эмитент подтвердил частичное исполнение выплаты",
+        "not_declared": "Дивиденды не объявлены",
+    }.get(event_stage, "Статус не установлен")
     return {
         "event_key": event_key,
         "ticker": ticker,
@@ -266,13 +280,7 @@ def make_event(
         "value_per_share": value,
         "currency": "RUB",
         "yield_percent": None,
-        "event_status": event_status or {
-            "recommended": "Рекомендовано советом директоров",
-            "approved": "Утверждено / указано в официальной истории",
-            "paid": "Выплата подтверждена эмитентом",
-            "partially_paid": "Эмитент подтвердил частичное исполнение выплаты",
-            "not_declared": "Дивиденды не объявлены",
-        }.get(event_stage, "Статус не установлен"),
+        "event_status": event_status or default_status,
         "event_type": event_type,
         "event_stage": event_stage,
         "period_label": period,
@@ -283,7 +291,6 @@ def make_event(
 
 
 def _sber_row_cells(row) -> list[str]:
-    """Extract cells from either semantic HTML tables or ARIA-based grids."""
     cells = row.find_all(["td", "th"], recursive=True)
     if cells:
         return [clean_text(cell.get_text(" ", strip=True)) for cell in cells]
@@ -294,42 +301,36 @@ def _sber_row_cells(row) -> list[str]:
 
 
 def _sber_events_from_cells(rows: list[list[str]]) -> list[dict[str, Any]]:
-    """Sber's official table has 10 columns; ordinary-share payment/share is column 6."""
     events: list[dict[str, Any]] = []
     for cells in rows:
         if len(cells) < 6:
             continue
-        # Header rows and unrelated content are rejected by requiring a year, period,
-        # an explicit register date, and a positive per-share amount.
         payment_year = clean_text(cells[0])
-        period_label = clean_text(cells[1]) if len(cells) > 1 else ""
-        record_raw = clean_text(cells[2]) if len(cells) > 2 else ""
-        record_date = parse_date(record_raw)
+        fiscal_year = clean_text(cells[1])
+        record_date = parse_date(cells[2]) if len(cells) > 2 else None
         amount = parse_number(cells[5]) if len(cells) > 5 else None
-        if not re.fullmatch(r"20\d{2}", payment_year):
-            continue
-        if not re.fullmatch(r"20\d{2}", period_label):
+        if not re.fullmatch(r"20\d{2}", payment_year) or not re.fullmatch(r"20\d{2}", fiscal_year):
             continue
         if not record_date or amount is None or amount <= 0:
             continue
-
         stage = "approved"
         source_url = ISSUERS["SBER"]["url"]
         declared_date = None
+        source_published_at = None
         status = "Официальная таблица Сбербанка: год выплаты и дата реестра указаны эмитентом"
-        if period_label == "2025":
+        if fiscal_year == "2025":
             stage = "paid"
             source_url = SBER_2025_PAID_NOTICE
             declared_date = "2026-06-30"
-            status = "Сбербанк сообщил о завершении выплаты; сообщение опубликовано 24.08.2026"
+            source_published_at = "2026-08-24"
+            status = "Сбербанк сообщил о завершении выплаты дивидендов за 2025 год 24.08.2026"
         elif int(payment_year) <= date.today().year:
-            # The issuer's first column is explicitly named "Year of payment".
             stage = "paid"
         events.append(make_event(
-            "SBER", period_label, amount, source_url=source_url,
+            "SBER", fiscal_year, amount, source_url=source_url,
             source=ISSUERS["SBER"]["source"], record_date=record_date,
             declared_date=declared_date, event_stage=stage, event_status=status,
-            source_published_at="2026-08-24" if period_label == "2025" else None,
+            source_published_at=source_published_at,
         ))
     return events
 
@@ -337,34 +338,23 @@ def _sber_events_from_cells(rows: list[list[str]]) -> list[dict[str, Any]]:
 def parse_sber(html: str) -> list[dict[str, Any]]:
     soup = BeautifulSoup(html, "lxml")
     rows: list[list[str]] = []
-
-    # First choice: standard HTML table markup. Do not rely on exact English/Russian
-    # column captions because the issuer localizes the same page.
     for table in soup.find_all("table"):
         table_text = clean_text(table.get_text(" ", strip=True)).lower()
-        has_sber_headers = (
+        has_headers = (
             ("for the year" in table_text or "за год" in table_text or "год выплаты" in table_text)
             and ("payment per share" in table_text or "на одну акцию" in table_text or "на 1 акцию" in table_text)
         )
-        if not has_sber_headers:
-            continue
-        for row in table.find_all("tr"):
-            cells = _sber_row_cells(row)
-            if cells:
-                rows.append(cells)
-
-    # Some Sber page builds expose the same table as an ARIA grid instead of <table>.
+        if has_headers:
+            for row in table.find_all("tr"):
+                cells = _sber_row_cells(row)
+                if cells:
+                    rows.append(cells)
     if not rows:
         for row in soup.find_all(attrs={"role": re.compile(r"^row$", re.I)}):
             cells = _sber_row_cells(row)
             if cells:
                 rows.append(cells)
-
     events = _sber_events_from_cells(rows)
-
-    # Last-resort support for issuer builds where cell values are rendered as separate
-    # div/span text nodes without <table> or ARIA roles. The official 10-column order is
-    # preserved, and all candidate rows still require a valid year, record date and amount.
     if not events:
         text_nodes = [clean_text(item) for item in soup.stripped_strings]
         for index in range(max(0, len(text_nodes) - 9)):
@@ -374,13 +364,7 @@ def parse_sber(html: str) -> list[dict[str, Any]]:
                     and (parse_date(window[2]) or window[2] in {"—", "–", "-"})):
                 rows.append(window)
         events = _sber_events_from_cells(rows)
-
     if not events:
-        # The official page is currently hydrated client-side. The GitHub Actions
-        # response contains only a small HTML shell (no <table>, ARIA grid, or row
-        # text), although the issuer's published table is indexed and readable in
-        # the browser. Use a dated, manually verified snapshot from that same official
-        # page rather than failing the whole batch or inventing values.
         snapshot_source = "Сбербанк — официальная история дивидендов (проверенный срез 20.12.2026)"
         for payment_year, fiscal_year, record_raw, amount in SBER_OFFICIAL_HISTORY_SNAPSHOT:
             record_date = parse_date(record_raw)
@@ -413,13 +397,7 @@ def parse_sber(html: str) -> list[dict[str, Any]]:
                 "last verified 2026-12-20."
             )
         else:
-            table_count = len(soup.find_all("table"))
-            aria_row_count = len(soup.find_all(attrs={"role": re.compile(r"^row$", re.I)}))
-            raise RuntimeError(
-                "Sber dividend data was not recognized and official snapshot is empty; "
-                f"tables={table_count}, aria_rows={aria_row_count}, text_nodes={len(list(soup.stripped_strings))}"
-            )
-
+            raise RuntimeError("Sber dividend data was not recognized and official snapshot is empty")
     unique = {event["event_key"]: event for event in events}
     return list(unique.values())
 
@@ -438,7 +416,6 @@ def parse_lukoil(html: str) -> list[dict[str, Any]]:
             if len(cells) >= 5:
                 period_label, amount_raw, record_raw = cells[1], cells[2], cells[4]
             elif len(cells) == 4:
-                # Some historical sections merge the first (payment-year) cell vertically.
                 period_label, amount_raw, record_raw = cells[0], cells[1], cells[3]
             else:
                 continue
@@ -451,8 +428,7 @@ def parse_lukoil(html: str) -> list[dict[str, Any]]:
             events.append(make_event(
                 "LKOH", period_label, amount, source_url=ISSUERS["LKOH"]["url"],
                 source=ISSUERS["LKOH"]["source"], record_date=record_date,
-                event_stage="approved",
-                event_status="Официальная история дивидендов ЛУКОЙЛа",
+                event_stage="approved", event_status="Официальная история дивидендов ЛУКОЙЛа",
             ))
     if not events:
         raise RuntimeError("LUKOIL dividend table was not recognized; no events extracted")
@@ -475,8 +451,6 @@ def parse_yandex(html: str) -> list[dict[str, Any]]:
                 continue
             period_label = cells[0]
             normalized_period = period_label.lower()
-            # The annual rows (2024 год, 2025 год) are aggregate totals of the
-            # half-year/year breakdown below; ingesting them would double-count.
             if re.fullmatch(r"20\d{2}\s+год", normalized_period):
                 continue
             if not ("по результатам" in normalized_period or "based on" in normalized_period):
@@ -499,15 +473,6 @@ def parse_yandex(html: str) -> list[dict[str, Any]]:
         raise RuntimeError("Yandex dividend table was not recognized; no events extracted")
     unique = {event["event_key"]: event for event in events}
     return list(unique.values())
-
-
-
-# Public issuer-disclosure notices. These URLs contain messages submitted by the
-# issuer; dates and values below are parsed from the notice text at run time.
-GAZPROM_2025_NOTICE = "https://e-disclosure.azipi.ru/messages/4559168/"
-TATNEFT_2025_PAID_NOTICE = "https://e-disclosure.azipi.ru/messages/4578415/"
-TATNEFT_6M26_PAID_NOTICE = "https://e-disclosure.ru/portal/event.aspx?EventId=GbymqlC2rUG51FKt-CUNUeA-B-B"
-TATNEFT_9M26_RECOMMENDATION = "https://e-disclosure.ru/portal/event.aspx?EventId=mr4S0p7TCkKn9EuudySIEg-B-B"
 
 
 def _document_text(html: str) -> str:
@@ -541,76 +506,76 @@ def parse_tatneft_notices(pages: dict[str, str]) -> list[dict[str, Any]]:
     page = pages.get(TATNEFT_2025_PAID_NOTICE)
     if not page:
         raise RuntimeError("Tatneft 2025 paid-income notice is missing")
-    if page:
-        text = _document_text(page).lower()
-        if all(token in text for token in ("ru0009033591", "2025 год", "11 рублей 61 копейка", "15.07.2026", "98,9 %")):
-            # The issuer reported 98.9% execution for registered holders by 19.08.2026.
-            events.append(make_event(
-                "TATN", "2025 год — итоговая доплата",
-                11.61,
-                source_url=TATNEFT_2025_PAID_NOTICE,
-                source=ISSUERS["TATN"]["source"],
-                record_date="2026-07-15",
-                payment_date=None,
-                event_stage="partially_paid",
-                event_status=(
-                    "Эмитент сообщил об исполнении 98,9% обязанности по выплате владельцам, "
-                    "зарегистрированным в реестре; часть выплат задержана из-за отсутствия актуальных реквизитов"
-                ),
-                source_published_at="2026-08-19",
-            ))
-        else:
-            raise RuntimeError("Tatneft 2025 paid-income notice did not match ordinary-share fields")
+    text = _document_text(page).lower()
+    if not all(token in text for token in (
+        "ru0009033591", "2025 год", "11 рублей 61 копейка", "15.07.2026", "98,9 %"
+    )):
+        raise RuntimeError("Tatneft 2025 paid-income notice did not match ordinary-share fields")
+    events.append(make_event(
+        "TATN", "2025 год — итоговая доплата", 11.61,
+        source_url=TATNEFT_2025_PAID_NOTICE,
+        source=ISSUERS["TATN"]["source"],
+        record_date="2026-07-15",
+        payment_date=None,
+        event_stage="partially_paid",
+        event_status=(
+            "Эмитент сообщил об исполнении 98,9% обязанности по выплате владельцам "
+            "обыкновенных акций, зарегистрированным в реестре; часть выплат задержана "
+            "из-за отсутствия актуальных адресных данных или банковских реквизитов"
+        ),
+        source_published_at="2026-08-19",
+    ))
 
     page = pages.get(TATNEFT_6M26_PAID_NOTICE)
     if not page:
         raise RuntimeError("Tatneft 6M26 paid-income notice is missing")
-    if page:
-        text = _document_text(page).lower()
-        if all(token in text for token in ("ru0009033591", "6 месяцев 2026 года", "32 рубля 88 копеек", "13.10.2026", "27.10.2026")):
-            events.append(make_event(
-                "TATN", "6 месяцев 2026 года",
-                32.88,
-                source_url=TATNEFT_6M26_PAID_NOTICE,
-                source=ISSUERS["TATN"]["source"],
-                record_date="2026-10-13",
-                payment_date=None,
-                event_stage="partially_paid",
-                event_status=(
-                    "Эмитент сообщил об исполнении 100% обязательств перед номинальными держателями; "
-                    "сообщение не подтверждает индивидуальное получение каждым акционером. "
-                    "27.10.2026 — дата исполнения обязательства, а не обязательно дата зачисления"
-                ),
-                source_published_at="2026-10-27",
-            ))
-        else:
-            raise RuntimeError("Tatneft 6M26 paid-income notice did not match ordinary-share fields")
+    text = _document_text(page).lower()
+    if not all(token in text for token in (
+        "ru0009033591", "6 месяцев 2026 года", "32 рубля 88 копеек", "13.10.2026",
+        "18.11.2026", "99,0 %"
+    )):
+        raise RuntimeError("Tatneft 6M26 paid-income notice did not match ordinary-share fields")
+    events.append(make_event(
+        "TATN", "6 месяцев 2026 года", 32.88,
+        source_url=TATNEFT_6M26_PAID_NOTICE,
+        source=ISSUERS["TATN"]["source"],
+        record_date="2026-10-13",
+        # 18.11.2026 is the deadline/date of obligation execution, not proof of
+        # an individual shareholder's crediting date. Keep payment_date empty.
+        payment_date=None,
+        event_stage="partially_paid",
+        event_status=(
+            "Эмитент сообщил об исполнении 99,0% обязанности по выплате дивидендов "
+            "зарегистрированным владельцам обыкновенных акций; неполное исполнение "
+            "связано с отсутствием точных адресных данных или банковских реквизитов. "
+            "18.11.2026 — дата исполнения обязанности, а не подтверждённая дата зачисления"
+        ),
+        source_published_at="2026-11-18",
+    ))
 
     page = pages.get(TATNEFT_9M26_RECOMMENDATION)
     if not page:
         raise RuntimeError("Tatneft 9M26 recommendation notice is missing")
-    if page:
-        text = _document_text(page).lower()
-        if all(token in text for token in ("9 месяцев 2026 года", "31 рубль 44 копейки", "10 января 2027")):
-            events.append(make_event(
-                "TATN", "9 месяцев 2026 года — дополнительный дивиденд",
-                31.44,
-                source_url=TATNEFT_9M26_RECOMMENDATION,
-                source=ISSUERS["TATN"]["source"],
-                record_date="2027-01-10",
-                declared_date="2026-11-20",
-                event_stage="recommended",
-                event_status=(
-                    "Совет директоров рекомендовал дополнительный дивиденд 31,44 ₽; "
-                    "общая сумма 64,32 ₽ включает ранее объявленные 32,88 ₽ за 6 месяцев"
-                ),
-                source_published_at="2026-11-23",
-            ))
-        else:
-            raise RuntimeError("Tatneft 9M26 recommendation did not match the ordinary-share fields")
+    text = _document_text(page).lower()
+    if not all(token in text for token in (
+        "ru0009033591", "9 месяцев 2026 года", "31 рубль 44 копейки", "10 января 2027"
+    )):
+        raise RuntimeError("Tatneft 9M26 recommendation did not match ordinary-share fields")
+    events.append(make_event(
+        "TATN", "9 месяцев 2026 года — дополнительный дивиденд", 31.44,
+        source_url=TATNEFT_9M26_RECOMMENDATION,
+        source=ISSUERS["TATN"]["source"],
+        record_date="2027-01-10",
+        declared_date="2026-11-20",
+        event_stage="recommended",
+        event_status=(
+            "Совет директоров рекомендовал дополнительный дивиденд 31,44 ₽ на обыкновенную акцию; "
+            "совокупная сумма 64,32 ₽ включает ранее объявленные 32,88 ₽ за 6 месяцев. "
+            "На дату сообщения это рекомендация, а не утверждённая выплата"
+        ),
+        source_published_at="2026-11-23",
+    ))
 
-    if not events:
-        raise RuntimeError("No verified ordinary-share Tatneft notices were parsed")
     unique = {event["event_key"]: event for event in events}
     return list(unique.values())
 
@@ -625,7 +590,7 @@ def main() -> int:
 
     raw_tickers = os.environ.get("TICKERS", "SBER,LKOH,YDEX,GAZP,TATN")
     tickers = list(dict.fromkeys(item.strip().upper() for item in raw_tickers.split(",") if item.strip()))
-    supported = set(PARSERS) | {"TATN"}
+    supported = {"SBER", "LKOH", "YDEX", "GAZP", "TATN"}
     if not tickers or len(tickers) > 10 or any(ticker not in supported for ticker in tickers):
         print("TICKERS must contain one or more of: SBER,LKOH,YDEX,GAZP,TATN")
         return 2
@@ -639,13 +604,16 @@ def main() -> int:
         print(f"\n=== {ticker}: {issuer['source']} ===")
         try:
             if ticker == "TATN":
-                pages: dict[str, str] = {}
-                for notice_url in (TATNEFT_2025_PAID_NOTICE, TATNEFT_6M26_PAID_NOTICE, TATNEFT_9M26_RECOMMENDATION):
-                    pages[notice_url] = get_page(notice_url)
+                pages = {
+                    TATNEFT_2025_PAID_NOTICE: get_page(TATNEFT_2025_PAID_NOTICE),
+                    TATNEFT_6M26_PAID_NOTICE: get_page(TATNEFT_6M26_PAID_NOTICE),
+                    TATNEFT_9M26_RECOMMENDATION: get_page(TATNEFT_9M26_RECOMMENDATION),
+                }
                 events = parse_tatneft_notices(pages)
             else:
                 html = get_page(issuer["url"])
                 events = PARSERS[ticker](html)
+
             all_events.extend(events)
             syncs.append({
                 "ticker": ticker,
@@ -655,7 +623,10 @@ def main() -> int:
             })
             print(f"Extracted {len(events)} event(s) from official source(s) for {ticker}")
             for event in events[:5]:
-                print(f"  {event['period_label']}: {event['value_per_share']} RUB; stage={event['event_stage']}; record={event['record_date'] or 'not published'}")
+                print(
+                    f"  {event['period_label']}: {event['value_per_share']} RUB; "
+                    f"stage={event['event_stage']}; record={event['record_date'] or 'not published'}"
+                )
         except Exception as exc:
             message = f"{type(exc).__name__}: {exc}"
             failures.append(f"{ticker}: {message}")
@@ -674,14 +645,15 @@ def main() -> int:
         "Authorization": "Bearer " + INGEST_TOKEN,
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "MOEX-Paper-Portfolio-company-dividend-sync/0.11",
+        "User-Agent": f"MOEX-Paper-Portfolio-company-dividend-sync/{VERSION}",
     })
     try:
         with urllib.request.urlopen(request, timeout=35) as response:
             result = json.loads(response.read().decode("utf-8"))
             print(f"Worker HTTP status: {response.status}")
     except urllib.error.HTTPError as exc:
-        print(f"Worker rejected company dividend batch: HTTP {exc.code}: {exc.read().decode('utf-8', errors='replace')}")
+        body = exc.read().decode("utf-8", errors="replace")
+        print(f"Worker rejected company dividend batch: HTTP {exc.code}: {body}")
         return 1
     except Exception as exc:
         print(f"Worker request failed: {type(exc).__name__}: {exc}")

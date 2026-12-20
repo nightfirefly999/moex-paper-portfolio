@@ -188,7 +188,6 @@
         <p>Все операции виртуальные. Реальные деньги и брокерские счета не используются.</p>
       </div>
     </aside>
-
     <main>
       <header class="topbar">
         <div>
@@ -202,13 +201,11 @@
           <div class="date" id="today"></div>
         </div>
       </header>
-
       <section class="view active" id="overview">
         <div class="notice">
           <div class="notice-icon">ⓘ</div>
           <div><strong>Учебная модель · без реальных денежных операций</strong><p>Котировки обновляются из MOEX ISS каждые 5 минут в официальные торговые часы и сохраняются в общей базе Cloudflare D1. История дивидендов загружается в D1 из официальных источников компаний отдельной ежедневной синхронизацией.</p></div>
         </div>
-
 
         <article class="card market-panel">
           <div class="section-head">
@@ -254,26 +251,22 @@
             </div>
           </div>
         </article>
-
         <div class="metrics">
           <article class="card metric"><div class="metric-head"><span>Стоимость портфеля</span><span class="metric-icon">◈</span></div><div class="metric-value" id="metric-total-value">Загрузка…</div><div class="metric-foot" id="metric-total-note">Общая оценка по денежным средствам и акциям</div></article>
           <article class="card metric"><div class="metric-head"><span>Свободные средства</span><span class="metric-icon">₽</span></div><div class="metric-value" id="metric-cash">Загрузка…</div><div class="metric-foot">Денежный остаток единого портфеля</div></article>
           <article class="card metric"><div class="metric-head"><span>Доходность</span><span class="metric-icon">↗</span></div><div class="metric-value" id="metric-return">Загрузка…</div><div class="metric-foot" id="metric-return-note">Относительно начального капитала</div></article>
           <article class="card metric"><div class="metric-head"><span>Количество сделок</span><span class="metric-icon">⇄</span></div><div class="metric-value" id="metric-trades">Загрузка…</div><div class="metric-foot">Общий журнал всех участников</div></article>
         </div>
-
         <article class="card table-card" style="margin-bottom:16px">
           <div class="section-head"><div><h2>Котировки в общей базе</h2><div class="section-desc">Последние успешно синхронизированные снимки MOEX ISS из Cloudflare D1</div></div><div class="period" id="quote-cache-count">Загрузка…</div></div>
           <div class="table-wrap"><table class="quote-table"><thead><tr><th>Компания / тикер</th><th>Последняя цена</th><th>Дата торгов</th><th>Время</th><th>Состояние</th></tr></thead><tbody id="quote-cache-body"><tr><td class="table-empty" colspan="5">Загружаем котировки из общей базы…</td></tr></tbody></table></div>
           <div class="data-caveat" id="quote-cache-updated">Время получения снимка будет показано после загрузки данных.</div>
         </article>
-
         <article class="card table-card" style="margin-bottom:16px">
           <div class="section-head"><div><h2>Дивиденды по акциям</h2><div class="section-desc">История из официальных источников эмитентов: сумма на акцию, период, дата реестра и ссылка на первоисточник</div></div><div class="period" id="dividend-cache-count">Загрузка…</div></div>
           <div class="table-wrap"><table class="quote-table"><thead><tr><th>Компания / тикер</th><th>Дивиденд на акцию</th><th>Дата реестра</th><th>Дата выплаты</th><th>Период / статус / источник</th><th>Обновлено</th></tr></thead><tbody id="dividend-cache-body"><tr><td class="table-empty" colspan="6">Загружаем дивидендные события…</td></tr></tbody></table></div>
-          <div class="data-caveat">Источники пока подключены для SBER, LKOH и YDEX. По GAZP и TATN сбор ещё не настроен — отсутствие строк не означает отсутствие дивидендов. Рекомендация совета директоров не равна утверждённому дивиденду; дата реестра не является датой фактического перечисления. Каждая запись содержит ссылку на источник.</div>
+          <div class="data-caveat">Источники дивидендных событий подключены для SBER, LKOH, YDEX, GAZP и TATN. Статус каждой записи соответствует сообщению эмитента. Решение не объявлять дивиденды отображается отдельно и не является выплатой 0 ₽. Рекомендация совета директоров не равна утверждённому дивиденду; дата реестра не является датой фактического перечисления. Каждая запись содержит ссылку на первоисточник.</div>
         </article>
-
         <div class="content-grid">
           <article class="card section-card">
             <div class="section-head"><div><h2>Динамика капитала</h2><div class="section-desc">История стоимости общего портфеля</div></div><div class="period">Всё время</div></div>
@@ -285,13 +278,11 @@
             <div class="empty-small" id="allocation-note">Распределение будет обновляться вместе с позициями.</div>
           </article>
         </div>
-
         <article class="card table-card">
           <div class="section-head"><div><h2>Последние сделки</h2><div class="section-desc">Общие операции всех участников</div></div><div class="period" id="recent-trades-count">Загрузка…</div></div>
           <div class="table-wrap"><table><thead><tr><th>Дата и время</th><th>Участник</th><th>Операция</th><th>Инструмент</th><th>Количество</th><th>Цена</th></tr></thead><tbody id="latest-trades-body"><tr><td class="table-empty" colspan="6">Загружаем журнал сделок…</td></tr></tbody></table></div>
         </article>
       </section>
-
       <section class="view" id="portfolio">
         <article class="card table-card">
           <div class="section-head"><div><h2>Позиции единого портфеля</h2><div class="section-desc">Совокупные остатки всех участников после подтверждённых виртуальных сделок</div></div><div class="period" id="portfolio-position-count">Загрузка…</div></div>
@@ -299,7 +290,6 @@
           <div class="data-caveat">Позиции появятся после включения виртуальных покупок. Сейчас база содержит рыночные котировки, но сделок ещё нет.</div>
         </article>
       </section>
-
       <section class="view" id="trades">
         <article class="card table-card">
           <div class="section-head"><div><h2>Единый журнал сделок</h2><div class="section-desc">Покупки и продажи всех участников в хронологическом порядке</div></div><div class="period" id="all-trades-count">Загрузка…</div></div>
@@ -307,7 +297,6 @@
           <div class="data-caveat">Журнал общий для всех участников. В публичной версии показывается отображаемое имя; числовые Telegram ID не раскрываются.</div>
         </article>
       </section>
-
       <section class="view" id="participants">
         <div class="notice">
           <div class="notice-icon">ⓘ</div>
@@ -325,14 +314,12 @@
           <div class="data-caveat">Чтобы указать имя, отправьте боту команду <strong>/name ВашПсевдоним</strong>. При смене псевдонима он обновится и в ранее совершённых вами сделках. Telegram ID, username и личные данные в публичный рейтинг не передаются.</div>
         </article>
       </section>
-
-      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.7 · котировки, дивиденды, портфель и активность из Cloudflare D1</span></footer>
+      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.12.2 · котировки, дивиденды, портфель и активность из Cloudflare D1</span></footer>
     </main>
   </div>
   <script>
     const dateNode = document.getElementById('today');
     dateNode.textContent = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
-
     const titles = { overview: 'Общий портфель', portfolio: 'Состав портфеля', trades: 'Журнал сделок', participants: 'Участники' };
     document.querySelectorAll('[data-view]').forEach((button) => {
       button.addEventListener('click', () => {
@@ -343,7 +330,6 @@
       });
     });
   </script>
-
   <script>
     // Public browser UI: latest prices and shared portfolio data come from Cloudflare D1 API.
     // MOEX ISS is used directly in the browser for instrument lookup and candles; dividends are read from the protected ingestion cache in D1.
@@ -353,7 +339,6 @@
     let selectedTicker = 'SBER';
     let lastLoadedData = null;
     let dashboardData = null;
-
     const byId = (id) => document.getElementById(id);
     const lower = (value) => String(value ?? '').toLowerCase();
     const tableRows = (block) => {
@@ -385,7 +370,6 @@
       byId('api-status-text').textContent = label;
       byId('api-status-dot').className = `dot ${state}`;
     };
-
     async function fetchJson(url) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 20000);
@@ -400,7 +384,6 @@
         clearTimeout(timeout);
       }
     }
-
     async function fetchApi(path) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 12000);
@@ -419,7 +402,6 @@
         clearTimeout(timeout);
       }
     }
-
     function setSearchMessage(message, isError=false) {
       const node = byId('search-message');
       node.textContent = message;
@@ -429,7 +411,6 @@
     function emptyRow(colspan, message, detail='') {
       return `<tr><td class="table-empty" colspan="${colspan}">${escapeHtml(message)}${detail ? `<span>${escapeHtml(detail)}</span>` : ''}</td></tr>`;
     }
-
     function renderQuoteCache(quotes) {
       const host = byId('quote-cache-body');
       const count = byId('quote-cache-count');
@@ -455,7 +436,6 @@
         ? `Последнее получение данных сервером: ${formatDate(new Date(newest).toISOString())}. Метка «свежие» означает, что снимок получен менее 30 минут назад; это не гарантия текущей биржевой сессии.`
         : 'Время получения данных не указано.';
     }
-
     function renderTradeRows(trades, hostId, colspan, includeAmount=false) {
       const host = byId(hostId);
       if (!trades.length) {
@@ -469,7 +449,6 @@
         return `<tr>${base}${includeAmount ? `<td>${formatRub(trade.gross_amount)}</td>` : ''}</tr>`;
       }).join('');
     }
-
     function renderPositions(portfolio) {
       const host = byId('portfolio-positions-body');
       const positions = Array.isArray(portfolio.positions) ? portfolio.positions : [];
@@ -492,7 +471,6 @@
         </tr>`;
       }).join('');
     }
-
     function renderAllocation(portfolio) {
       const total = Number(portfolio.estimated_total_value || portfolio.initial_cash || 0);
       const cash = Number(portfolio.cash_balance || 0);
@@ -506,7 +484,6 @@
         <div class="legend-row"><span class="legend-label"><i class="legend-dot" style="background:#9de56b"></i>Денежные средства</span><b>${formatNumber(cashPct,1)}%</b></div>`;
       byId('allocation-note').textContent = stocks > 0 ? `Рыночная стоимость акций: ${formatRub(stocks)}.` : 'Сейчас 100% капитала остаётся в денежных средствах.';
     }
-
     function renderParticipants(data) {
       const participants = Array.isArray(data?.participants) ? data.participants : [];
       byId('participant-registered').textContent = String(data?.registered_participants ?? 0);
@@ -530,14 +507,12 @@
           <td>${escapeHtml(participant.last_trade_at ? formatDate(participant.last_trade_at) : '—')}</td>
         </tr>`).join('');
     }
-
     function dividendStatusLabel(status) {
       if (status === 'ok') return 'Источник проверен';
       if (status === 'empty') return 'Записи не найдены';
       if (status === 'error') return 'Ошибка обновления';
       return 'Ожидает синхронизации';
     }
-
     function dividendStageLabel(stage) {
       const labels = {
         recommended: 'Рекомендовано советом директоров',
@@ -550,7 +525,6 @@
       };
       return labels[String(stage || 'unknown').toLowerCase()] || 'Статус не установлен';
     }
-
     function renderDividendCache(data) {
       const events = Array.isArray(data?.events) ? data.events : [];
       const statuses = Array.isArray(data?.sync_statuses) ? data.sync_statuses : [];
@@ -566,7 +540,6 @@
           <td><strong>${escapeHtml(event.period_label || 'Период не указан')}</strong><div class="table-muted">${escapeHtml(dividendStageLabel(event.event_stage))} · ${escapeHtml(event.source || 'Источник не указан')}</div>${event.event_status ? `<div class="table-muted">${escapeHtml(event.event_status)}</div>` : ''}${event.source_url ? `<div><a href="${escapeHtml(event.source_url)}" target="_blank" rel="noopener noreferrer">Первоисточник</a></div>` : ''}</td>
           <td>${escapeHtml(formatDate(event.fetched_at))}</td>
         </tr>`);
-
       const tickersWithEvents = new Set(events.map((event) => event.ticker));
       for (const item of statuses) {
         if (tickersWithEvents.has(item.ticker)) continue;
@@ -582,7 +555,6 @@
       }
       host.innerHTML = rows.length ? rows.join('') : emptyRow(6, 'Дивидендная история ещё не загружена.', 'Запустите синхронизацию официальных источников эмитентов.');
     }
-
     function renderDashboard(health, portfolio, trades, quotes, participants, dividends) {
       const total = portfolio.estimated_total_value ?? portfolio.initial_cash ?? health.initial_cash;
       byId('metric-total-value').textContent = formatRub(total);
@@ -606,7 +578,6 @@
       setApiStatus('live', `D1 · общая база подключена · ${quotes.length} котировок`);
       dashboardData = {health, portfolio, trades, quotes, participants, dividends};
     }
-
     async function loadDashboardData() {
       try {
         const [health, portfolio, trades, quotes, participants, dividends] = await Promise.all([
@@ -630,7 +601,6 @@
         return false;
       }
     }
-
     function renderSearchResults(items) {
       const host = byId('search-results');
       if (!items.length) {
@@ -647,7 +617,6 @@
         return `<button type="button" class="search-result" data-select-ticker="${escapeHtml(ticker)}" data-select-name="${escapeHtml(title)}" data-select-isin="${escapeHtml(isin)}"><span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(ticker)} · ${escapeHtml(board)}</small></span><b>Выбрать →</b></button>`;
       }).join('');
     }
-
     async function searchInstrument(query) {
       const q = query.trim();
       if (q.length < 2) { setSearchMessage('Введите не менее двух символов.', true); return; }
@@ -687,7 +656,6 @@
         byId('search-instrument').disabled = false;
       }
     }
-
     async function getCandles(ticker) {
       const today = new Date();
       const from = `${currentYear-1}-12-01`;
@@ -710,7 +678,6 @@
       });
       return [...deduped.values()].sort((a,b) => a.date.localeCompare(b.date));
     }
-
     function renderChart(candles) {
       const svg = byId('price-chart');
       const recent = candles.slice(-50);
@@ -732,11 +699,9 @@
       byId('chart-from').textContent = formatDate(recent[0].date);
       byId('chart-to').textContent = formatDate(last.date);
     }
-
     async function getDividendHistory(ticker) {
       return await fetchApi(`/api/dividends?ticker=${encodeURIComponent(ticker)}`);
     }
-
     function renderDividends(result) {
       const events = Array.isArray(result?.events) ? result.events : [];
       const sync = result?.sync_status || null;
@@ -764,7 +729,6 @@
           ${event.event_status ? `<div class="table-muted">${escapeHtml(event.event_status)}</div>` : ''}
         </div>`).join('');
     }
-
     async function loadInstrument(ticker, displayName='') {
       const normalized = String(ticker || '').trim().toUpperCase();
       if (!/^[A-Z0-9._-]{1,24}$/.test(normalized)) {
@@ -781,12 +745,10 @@
       byId('dividend-events').innerHTML = '';
       byId('market-data-label').textContent = 'Загрузка…';
       setSearchMessage(`Получаем данные ${normalized} из общей базы и справочника MOEX ISS…`);
-
       const metadataPromise = fetchJson(`${MOEX_BASE}/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(normalized)}.json?iss.meta=off&iss.only=securities,marketdata`);
       const quotePromise = fetchApi(`/api/quote?ticker=${encodeURIComponent(normalized)}`);
       const candlesPromise = getCandles(normalized);
       const [metadataResult, quoteResult, candlesResult] = await Promise.allSettled([metadataPromise, quotePromise, candlesPromise]);
-
       const metadata = metadataResult.status === 'fulfilled' ? metadataResult.value : {};
       const securities = tableRows(metadata.securities);
       const marketRows = tableRows(metadata.marketdata);
@@ -797,11 +759,9 @@
       const board = valueOf(market,'boardid') || valueOf(security,'boardid') || 'TQBR';
       const candles = candlesResult.status === 'fulfilled' ? candlesResult.value : [];
       const isin = String(valueOf(security,'isin') || '').trim();
-
       byId('instrument-name').textContent = name;
       byId('instrument-meta').textContent = `Тикер ${normalized}${isin ? ` · ISIN ${isin}` : ''} · цена из общей базы Cloudflare D1`;
       byId('instrument-board').textContent = `Режим ${board}`;
-
       const price = cachedQuote?.last_price ?? null;
       byId('quote-price').textContent = price === null ? 'Нет в базе' : formatRub(price);
       if (cachedQuote) {
@@ -811,7 +771,6 @@
       } else {
         byId('quote-time').textContent = 'Для этой бумаги ещё нет синхронизированной котировки в общей базе D1.';
       }
-
       const yearStart = `${currentYear}-01-01`;
       const baseline = [...candles].filter(row => row.date < yearStart).at(-1);
       if (baseline && baseline.close > 0 && price !== null) {
@@ -826,7 +785,6 @@
           ? 'Нет синхронизированной цены в общей базе; дождитесь загрузки этого тикера.'
           : 'Не удалось получить цену закрытия на конец предыдущего года.';
       }
-
       renderChart(candles);
       const dividendsPromise = getDividendHistory(normalized);
       const dividendsResult = await Promise.allSettled([dividendsPromise]);
@@ -836,7 +794,6 @@
         byId('dividend-year-note').textContent = 'История не загружена';
         byId('dividend-state').textContent = `Не удалось получить историю дивидендов из общей базы: ${dividendsResult[0].reason?.message || 'ошибка запроса'}`;
       }
-
       const candleLast = candles.at(-1)?.date;
       byId('market-data-label').textContent = `D1 · ${cachedQuote ? `снимок ${cachedQuote.trading_date || 'без даты'}` : 'котировки нет'} · ${candles.length} свечей`;
       const detailsErrors = [];
@@ -847,7 +804,6 @@
       setApiStatus('live', `D1 · общая база${cachedQuote ? ' · котировка найдена' : ' · котировка не синхронизирована'}`);
       lastLoadedData = {ticker:normalized, security, market, cachedQuote, candles};
     }
-
     byId('search-instrument').addEventListener('click', () => searchInstrument(byId('instrument-query').value));
     byId('instrument-query').addEventListener('keydown', (event) => { if (event.key === 'Enter') searchInstrument(byId('instrument-query').value); });
     byId('refresh-instrument').addEventListener('click', async () => { await loadDashboardData(); await loadInstrument(selectedTicker); });
@@ -856,7 +812,6 @@
       if (button) loadInstrument(button.dataset.selectTicker, button.dataset.selectName || '');
     });
     document.querySelectorAll('[data-ticker]').forEach((button) => button.addEventListener('click', () => loadInstrument(button.dataset.ticker)));
-
     async function refreshSelectedInstrumentFromCache() {
       if (!dashboardData || !selectedTicker) return;
       const quote = (dashboardData.quotes || []).find((item) => item.ticker === selectedTicker);
@@ -880,7 +835,6 @@
         byId('dividend-state').textContent = `Не удалось обновить данные о дивидендах: ${error.message}`;
       }
     }
-
     (async function initDashboard() {
       await loadDashboardData();
       await loadInstrument('SBER', 'Сбербанк');

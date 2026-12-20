@@ -30,7 +30,7 @@ function corsHeaders(request) {
   const origin = request.headers.get("Origin") || "";
   const headers = {
     "Vary": "Origin",
-    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Access-Control-Max-Age": "86400",
   };
@@ -77,11 +77,12 @@ async function getHealth(request, env) {
     .first();
   if (!state) return errorResponse(request, "Таблица portfolio_state пуста. Проверьте выполнение schema.sql.", 503);
 
-  const [positions, trades, participants, quotes] = await Promise.all([
+  const [positions, trades, participants, quotes, sessions] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM positions").first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM trades").first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM participants").first(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM market_quotes").first(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM telegram_sessions").first().catch(() => ({ count: 0 })),
   ]);
 
   return jsonResponse(request, {
@@ -98,8 +99,10 @@ async function getHealth(request, env) {
       trades: Number(trades?.count || 0),
       participants: Number(participants?.count || 0),
       market_quotes: Number(quotes?.count || 0),
+      telegram_sessions: Number(sessions?.count || 0),
     },
-    note: "Котировки поступают в D1 через защищённый endpoint из GitHub Actions. Покупки/продажи пока не включены.",
+    telegram_configured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET),
+    note: "Котировки поступают в D1 через защищённый endpoint из GitHub Actions. Виртуальные операции доступны через защищённый Telegram webhook после его настройки.",
   });
 }
 
@@ -217,7 +220,7 @@ async function getQuotes(request, env, url) {
   const rawLimit = Number(url.searchParams.get("limit") || 100);
   const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 500) : 100;
   const { results = [] } = await env.DB.prepare(`
-    SELECT ticker, company_name, last_price, quote_time, trading_date, fetched_at, source
+    SELECT ticker, company_name, last_price, lot_size, quote_time, trading_date, fetched_at, source
     FROM market_quotes
     WHERE last_price IS NOT NULL AND last_price > 0
     ORDER BY ticker ASC
@@ -234,6 +237,7 @@ async function getQuotes(request, env, url) {
       ticker: row.ticker,
       company_name: row.company_name,
       last_price: Number(row.last_price),
+      lot_size: Number(row.lot_size || 1),
       quote_time: row.quote_time,
       trading_date: row.trading_date,
       fetched_at: row.fetched_at,
@@ -260,7 +264,7 @@ async function getQuote(request, env, url) {
   }
 
   const row = await env.DB.prepare(`
-    SELECT ticker, company_name, last_price, quote_time, trading_date, fetched_at, source
+    SELECT ticker, company_name, last_price, lot_size, quote_time, trading_date, fetched_at, source
     FROM market_quotes WHERE ticker = ?
   `).bind(ticker).first();
 
@@ -276,6 +280,7 @@ async function getQuote(request, env, url) {
     ticker: row.ticker,
     company_name: row.company_name,
     last_price: Number(row.last_price),
+    lot_size: Number(row.lot_size || 1),
     quote_time: row.quote_time,
     trading_date: row.trading_date,
     fetched_at: row.fetched_at,
@@ -316,34 +321,37 @@ async function ingestMoexSnapshot(request, env) {
     const ticker = String(item?.ticker || "").trim().toUpperCase();
     const companyName = String(item?.company_name || ticker).trim().slice(0, 120);
     const lastPrice = Number(item?.last_price);
+    const rawLotSize = item?.lot_size == null ? 1 : Number(item.lot_size);
+    const lotSize = Number.isInteger(rawLotSize) && rawLotSize > 0 ? rawLotSize : 0;
     const quoteTime = item?.quote_time == null ? null : String(item.quote_time).slice(0, 40);
     const tradingDate = item?.trading_date == null ? null : String(item.trading_date).slice(0, 20);
 
     if (!/^[A-Z0-9._-]{1,20}$/.test(ticker)) {
       return errorResponse(request, `Некорректный тикер в пакете: ${ticker || "пустое значение"}.`, 400);
     }
-    if (!companyName || !Number.isFinite(lastPrice) || lastPrice <= 0 || lastPrice > 1_000_000_000) {
-      return errorResponse(request, `Некорректная цена или название для ${ticker}.`, 400);
+    if (!companyName || !Number.isFinite(lastPrice) || lastPrice <= 0 || lastPrice > 1_000_000_000 || !lotSize) {
+      return errorResponse(request, `Некорректная цена, размер лота или название для ${ticker}.`, 400);
     }
     if (tradingDate && !/^\d{4}-\d{2}-\d{2}$/.test(tradingDate)) {
       return errorResponse(request, `Некорректная дата торгов для ${ticker}.`, 400);
     }
 
-    unique.set(ticker, { ticker, companyName, lastPrice, quoteTime, tradingDate });
+    unique.set(ticker, { ticker, companyName, lastPrice, lotSize, quoteTime, tradingDate });
   }
 
   const statements = [...unique.values()].map((quote) => env.DB.prepare(`
     INSERT INTO market_quotes
-      (ticker, company_name, last_price, quote_time, trading_date, fetched_at, source)
-    VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'MOEX ISS')
+      (ticker, company_name, last_price, lot_size, quote_time, trading_date, fetched_at, source)
+    VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'MOEX ISS')
     ON CONFLICT(ticker) DO UPDATE SET
       company_name = excluded.company_name,
       last_price = excluded.last_price,
+      lot_size = excluded.lot_size,
       quote_time = excluded.quote_time,
       trading_date = excluded.trading_date,
       fetched_at = excluded.fetched_at,
       source = excluded.source
-  `).bind(quote.ticker, quote.companyName, quote.lastPrice, quote.quoteTime, quote.tradingDate));
+  `).bind(quote.ticker, quote.companyName, quote.lastPrice, quote.lotSize, quote.quoteTime, quote.tradingDate));
 
   // D1 batch executes the quote upserts as one transactional batch.
   await env.DB.batch(statements);
@@ -357,6 +365,514 @@ async function ingestMoexSnapshot(request, env) {
   });
 }
 
+
+// ---------- Telegram public paper-trading bot ----------
+
+function formatRub(value) {
+  return new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value || 0)) + " ₽";
+}
+
+function formatTradingDate(value) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return "не указана";
+  const [year, month, day] = String(value).split("-");
+  return `${day}.${month}.${year}`;
+}
+
+async function telegramCall(env, method, payload) {
+  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is not configured");
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  let body;
+  try { body = await response.json(); } catch { throw new Error(`Telegram ${method} returned non-JSON HTTP ${response.status}`); }
+  if (!response.ok || !body?.ok) {
+    throw new Error(`Telegram ${method} failed: HTTP ${response.status}; ${String(body?.description || "unknown error").slice(0, 300)}`);
+  }
+  return body.result;
+}
+
+async function sendTelegramMessage(env, chatId, text, replyMarkup = null) {
+  const payload = { chat_id: chatId, text, disable_web_page_preview: true };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+  return telegramCall(env, "sendMessage", payload);
+}
+
+async function answerTelegramCallback(env, callbackId, text = "") {
+  return telegramCall(env, "answerCallbackQuery", { callback_query_id: callbackId, text: String(text).slice(0, 180) });
+}
+
+async function ensureParticipant(env, user) {
+  const userId = String(user?.id || "");
+  if (!/^\d{1,24}$/.test(userId)) throw new Error("Invalid Telegram user id");
+  const username = user?.username ? String(user.username).slice(0, 64) : null;
+  const firstName = user?.first_name ? String(user.first_name).slice(0, 64) : null;
+  await env.DB.prepare(`
+    INSERT INTO participants (telegram_user_id, username, first_name, display_name)
+    VALUES (?, ?, ?, 'Участник')
+    ON CONFLICT(telegram_user_id) DO UPDATE SET
+      username = excluded.username,
+      first_name = excluded.first_name,
+      last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  `).bind(userId, username, firstName).run();
+  const participant = await env.DB.prepare("SELECT display_name FROM participants WHERE telegram_user_id = ?").bind(userId).first();
+  return { userId, displayName: String(participant?.display_name || "Участник") };
+}
+
+async function findQuoteByUserText(env, text) {
+  const query = String(text || "").trim().toLowerCase();
+  if (!query || query.length > 80) return null;
+  const aliases = {
+    "сбербанк": "SBER", "сбер": "SBER", "sber": "SBER",
+    "газпром": "GAZP", "gazprom": "GAZP", "gazp": "GAZP",
+    "лукойл": "LKOH", "лукоил": "LKOH", "lukoil": "LKOH", "lkoh": "LKOH",
+    "яндекс": "YDEX", "yandex": "YDEX", "ydex": "YDEX",
+    "татнефть": "TATN", "tatneft": "TATN", "tatn": "TATN",
+  };
+  const target = aliases[query] || query.toUpperCase();
+  const { results = [] } = await env.DB.prepare(`
+    SELECT ticker, company_name, last_price, lot_size, quote_time, trading_date, fetched_at, source
+    FROM market_quotes WHERE last_price IS NOT NULL AND last_price > 0
+    ORDER BY ticker ASC LIMIT 100
+  `).all();
+  const direct = results.find((row) => String(row.ticker).toUpperCase() === target);
+  if (direct) return direct;
+  return results.find((row) => String(row.company_name || "").toLowerCase().includes(query)) || null;
+}
+
+async function getCommonPortfolio(env) {
+  const state = await env.DB.prepare("SELECT portfolio_name, initial_cash, cash_balance FROM portfolio_state WHERE id = 1").first();
+  if (!state) throw new Error("Portfolio state row is missing");
+  const { results = [] } = await env.DB.prepare(`
+    SELECT p.ticker, p.company_name, p.quantity_shares, p.average_cost, q.last_price
+    FROM positions p LEFT JOIN market_quotes q ON q.ticker = p.ticker ORDER BY p.ticker
+  `).all();
+  const positions = results.map((row) => ({
+    ticker: row.ticker,
+    company_name: row.company_name,
+    quantity: Number(row.quantity_shares),
+    average_cost: Number(row.average_cost),
+    last_price: row.last_price == null ? null : Number(row.last_price),
+  }));
+  const marketValue = positions.reduce((sum, item) => sum + (item.last_price == null ? 0 : item.last_price * item.quantity), 0);
+  const total = Number(state.cash_balance) + marketValue;
+  const initial = Number(state.initial_cash);
+  return { cash: Number(state.cash_balance), marketValue, total, initial, returnPct: initial > 0 ? (total / initial - 1) * 100 : 0, positions };
+}
+
+async function sendPortfolioSummary(env, chatId) {
+  const portfolio = await getCommonPortfolio(env);
+  const lines = [
+    "ОБЩИЙ УЧЕБНЫЙ ПОРТФЕЛЬ",
+    `Денежный остаток: ${formatRub(portfolio.cash)}`,
+    `Рыночная стоимость акций: ${formatRub(portfolio.marketValue)}`,
+    `Оценочная стоимость: ${formatRub(portfolio.total)}`,
+    `Доходность к начальному капиталу: ${portfolio.returnPct >= 0 ? "+" : ""}${portfolio.returnPct.toFixed(2)}%`,
+    "",
+    "Позиции:",
+    ...(portfolio.positions.length ? portfolio.positions.map((p) => `${p.ticker}: ${p.quantity} акций · ${p.last_price == null ? "нет цены" : formatRub(p.last_price)}`) : ["Пока нет открытых позиций."]),
+    "",
+    "Это один общий учебный портфель: сделки всех участников меняют один денежный остаток и одни позиции.",
+  ];
+  await sendTelegramMessage(env, chatId, lines.join("\n"));
+}
+
+async function sendRecentTrades(env, chatId) {
+  const { results = [] } = await env.DB.prepare(`
+    SELECT display_name, side, ticker, quantity_shares, price_per_share, gross_amount, created_at
+    FROM trades ORDER BY id DESC LIMIT 10
+  `).all();
+  if (!results.length) return sendTelegramMessage(env, chatId, "Журнал пока пуст. Первую виртуальную сделку можно совершить после выбора акции.");
+  const lines = ["ПОСЛЕДНИЕ 10 СДЕЛОК", ...results.map((row) => {
+    const side = row.side === "BUY" ? "Покупка" : "Продажа";
+    return `${row.display_name}: ${side} ${row.ticker} · ${row.quantity_shares} акций · ${formatRub(row.price_per_share)} · ${formatRub(row.gross_amount)}`;
+  })];
+  await sendTelegramMessage(env, chatId, lines.join("\n"));
+}
+
+async function showTelegramQuote(env, chatId, quote) {
+  const lotSize = Math.max(1, Number(quote.lot_size || 1));
+  const price = Number(quote.last_price);
+  const fetchedMs = Date.parse(quote.fetched_at);
+  const ageHours = Number.isFinite(fetchedMs) ? Math.max(0, (Date.now() - fetchedMs) / 3600000) : null;
+  const freshness = ageHours == null ? "Срок свежести снимка неизвестен." : ageHours > 72 ? "ВНИМАНИЕ: снимок старше 72 часов; операции временно недоступны." : `Снимок получен ${ageHours.toFixed(1)} ч назад.`;
+  const lines = [
+    `${quote.company_name || quote.ticker} (${quote.ticker})`,
+    `Последняя доступная цена: ${formatRub(price)} за акцию`,
+    `Размер лота MOEX: ${lotSize} акций`,
+    `Стоимость одного лота: ${formatRub(price * lotSize)}`,
+    `Дата торгов: ${formatTradingDate(quote.trading_date)}`,
+    `Время котировки: ${quote.quote_time || "не указано"}`,
+    `Источник: ${quote.source || "MOEX ISS"}`,
+    freshness,
+    "",
+    "Учебная симуляция. Реальные заявки брокеру не отправляются.",
+  ];
+  const canTrade = ageHours !== null && ageHours <= 72;
+  const keyboard = canTrade ? { inline_keyboard: [[
+    { text: "Купить", callback_data: `BUY|${quote.ticker}` },
+    { text: "Продать", callback_data: `SELL|${quote.ticker}` },
+  ], [{ text: "Общий портфель", callback_data: "PORTFOLIO" }]] } : { inline_keyboard: [[{ text: "Общий портфель", callback_data: "PORTFOLIO" }]] };
+  await sendTelegramMessage(env, chatId, lines.join("\n"), keyboard);
+}
+
+async function startTelegramSession(env, userId, action, ticker, quote) {
+  const lotSize = Math.max(1, Number(quote.lot_size || 1));
+  const now = new Date();
+  const expires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  await env.DB.prepare(`
+    INSERT INTO telegram_sessions
+      (telegram_user_id, action, ticker, company_name, state, lot_size, quote_time, trading_date, quote_fetched_at, created_at, expires_at)
+    VALUES (?, ?, ?, ?, 'AWAIT_QUANTITY', ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(telegram_user_id) DO UPDATE SET
+      action = excluded.action,
+      ticker = excluded.ticker,
+      company_name = excluded.company_name,
+      state = excluded.state,
+      lot_size = excluded.lot_size,
+      quantity_lots = NULL,
+      quantity_shares = NULL,
+      price_per_share = NULL,
+      gross_amount = NULL,
+      quote_time = excluded.quote_time,
+      trading_date = excluded.trading_date,
+      quote_fetched_at = excluded.quote_fetched_at,
+      created_at = excluded.created_at,
+      expires_at = excluded.expires_at
+  `).bind(userId, action, ticker, quote.company_name, lotSize, quote.quote_time, quote.trading_date, quote.fetched_at, now.toISOString(), expires).run();
+}
+
+async function getTelegramSession(env, userId) {
+  return env.DB.prepare("SELECT * FROM telegram_sessions WHERE telegram_user_id = ?").bind(userId).first();
+}
+
+async function handleTelegramMessage(env, message, updateId) {
+  const user = message.from;
+  if (!user || !message.chat?.id) return;
+  const participant = await ensureParticipant(env, user);
+  const chatId = message.chat.id;
+  const text = String(message.text || "").trim();
+  if (!text) {
+    await sendTelegramMessage(env, chatId, "Пока я обрабатываю текстовые сообщения. Отправьте тикер или название акции, например SBER или Сбербанк.");
+    return;
+  }
+  const command = text.split(/\s+/)[0].split("@")[0].toLowerCase();
+
+  if (command === "/start" || command === "/help") {
+    await sendTelegramMessage(env, chatId, [
+      "Добро пожаловать в MOEX Paper Portfolio!",
+      "",
+      "Это публичный учебный портфель с общими виртуальными деньгами. Все участники покупают и продают в одном общем портфеле; это не личные счета и не реальные биржевые сделки.",
+      "",
+      "Отправьте тикер или название акции: SBER, GAZP, LKOH, YDEX, TATN.",
+      "Затем выберите Купить или Продать, укажите количество лотов и подтвердите операцию.",
+      "",
+      "/portfolio — общий портфель",
+      "/trades — последние сделки",
+      "/name Псевдоним — имя в публичном журнале",
+      "/cancel — отменить текущую операцию",
+      "",
+      "По умолчанию в журнале отображается «Участник». Ваш Telegram ID не публикуется.",
+    ].join("\n"), { keyboard: [[{ text: "Общий портфель" }, { text: "Последние сделки" }]], resize_keyboard: true });
+    return;
+  }
+  if (command === "/name") {
+    const newName = text.slice(command.length).trim();
+    if (!newName || newName.length > 32 || /[\r\n<>]/.test(newName)) {
+      await sendTelegramMessage(env, chatId, "Укажите псевдоним длиной от 1 до 32 символов: /name Investor42");
+      return;
+    }
+    await env.DB.prepare("UPDATE participants SET display_name = ?, last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE telegram_user_id = ?").bind(newName, participant.userId).run();
+    await sendTelegramMessage(env, chatId, `Ваш псевдоним для публичного журнала сделок установлен: ${newName}`);
+    return;
+  }
+  if (command === "/cancel") {
+    await env.DB.prepare("DELETE FROM telegram_sessions WHERE telegram_user_id = ?").bind(participant.userId).run();
+    await sendTelegramMessage(env, chatId, "Текущая операция отменена.");
+    return;
+  }
+  if (command === "/portfolio" || text === "Общий портфель") {
+    await sendPortfolioSummary(env, chatId);
+    return;
+  }
+  if (command === "/trades" || text === "Последние сделки") {
+    await sendRecentTrades(env, chatId);
+    return;
+  }
+
+  const session = await getTelegramSession(env, participant.userId);
+  if (session?.state === "AWAIT_QUANTITY") {
+    await handleTelegramQuantity(env, chatId, participant, session, text);
+    return;
+  }
+
+  const quote = await findQuoteByUserText(env, text);
+  if (quote) {
+    await showTelegramQuote(env, chatId, quote);
+    return;
+  }
+  await sendTelegramMessage(env, chatId, "Не нашёл эту акцию в загруженных котировках. Пока доступны: SBER, GAZP, LKOH, YDEX, TATN. Напишите тикер или название компании.");
+}
+
+async function handleTelegramQuantity(env, chatId, participant, session, text) {
+  const lots = Number(text.replace(/\s/g, ""));
+  if (!Number.isSafeInteger(lots) || lots <= 0 || lots > 10000) {
+    await sendTelegramMessage(env, chatId, "Введите целое положительное количество лотов от 1 до 10 000. Для отмены отправьте /cancel.");
+    return;
+  }
+  const quote = await env.DB.prepare(`
+    SELECT ticker, company_name, last_price, lot_size, quote_time, trading_date, fetched_at
+    FROM market_quotes WHERE ticker = ?
+  `).bind(session.ticker).first();
+  if (!quote || !(Number(quote.last_price) > 0)) {
+    await sendTelegramMessage(env, chatId, "Котировка больше недоступна. Найдите акцию заново.");
+    await env.DB.prepare("DELETE FROM telegram_sessions WHERE telegram_user_id = ?").bind(participant.userId).run();
+    return;
+  }
+  const fetchedMs = Date.parse(quote.fetched_at);
+  if (!Number.isFinite(fetchedMs) || Date.now() - fetchedMs > 72 * 3600000) {
+    await sendTelegramMessage(env, chatId, "Снимок котировки старше 72 часов. Сделка не может быть подтверждена до обновления данных MOEX.");
+    await env.DB.prepare("DELETE FROM telegram_sessions WHERE telegram_user_id = ?").bind(participant.userId).run();
+    return;
+  }
+  const lotSize = Math.max(1, Number(quote.lot_size || session.lot_size || 1));
+  const shares = lots * lotSize;
+  const price = Number(quote.last_price);
+  const gross = Math.round(price * shares * 100) / 100;
+  if (!Number.isSafeInteger(shares) || shares > 1_000_000 || !Number.isFinite(gross) || gross <= 0) {
+    await sendTelegramMessage(env, chatId, "Слишком большой объём операции. Уменьшите количество лотов.");
+    return;
+  }
+
+  if (session.action === "BUY") {
+    const state = await env.DB.prepare("SELECT cash_balance FROM portfolio_state WHERE id = 1").first();
+    if (!state || Number(state.cash_balance) < gross) {
+      await sendTelegramMessage(env, chatId, `Недостаточно виртуальных средств. Стоимость операции ${formatRub(gross)}, доступно ${formatRub(state?.cash_balance || 0)}.`);
+      return;
+    }
+  } else {
+    const position = await env.DB.prepare("SELECT quantity_shares FROM positions WHERE ticker = ?").bind(session.ticker).first();
+    const available = Number(position?.quantity_shares || 0);
+    if (available < shares) {
+      await sendTelegramMessage(env, chatId, `В общем портфеле недостаточно ${session.ticker}. Доступно ${available} акций, запрошено ${shares}.`);
+      return;
+    }
+  }
+
+  const expires = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  await env.DB.prepare(`
+    UPDATE telegram_sessions SET state = 'AWAIT_CONFIRM', quantity_lots = ?, quantity_shares = ?,
+      lot_size = ?, price_per_share = ?, gross_amount = ?, quote_time = ?, trading_date = ?,
+      quote_fetched_at = ?, expires_at = ?
+    WHERE telegram_user_id = ?
+  `).bind(lots, shares, lotSize, price, gross, quote.quote_time, quote.trading_date, quote.fetched_at, expires, participant.userId).run();
+
+  const action = session.action === "BUY" ? "ПОКУПКА" : "ПРОДАЖА";
+  const markup = { inline_keyboard: [[
+    { text: "Подтвердить", callback_data: "CONFIRM" },
+    { text: "Отмена", callback_data: "CANCEL" },
+  ]] };
+  await sendTelegramMessage(env, chatId, [
+    `${action}: ${quote.company_name} (${quote.ticker})`,
+    `Количество: ${lots} лот(а) × ${lotSize} = ${shares} акций`,
+    `Цена за акцию: ${formatRub(price)}`,
+    `Стоимость операции: ${formatRub(gross)}`,
+    `Последняя дата торгов: ${formatTradingDate(quote.trading_date)}`,
+    `Время котировки: ${quote.quote_time || "не указано"}`,
+    "",
+    "Это виртуальная операция в общем учебном портфеле. Подтвердите её в течение 5 минут.",
+  ].join("\n"), markup);
+}
+
+async function startTradeFromCallback(env, callback, participant, action, ticker) {
+  const quote = await env.DB.prepare(`
+    SELECT ticker, company_name, last_price, lot_size, quote_time, trading_date, fetched_at, source
+    FROM market_quotes WHERE ticker = ?
+  `).bind(ticker).first();
+  if (!quote || !(Number(quote.last_price) > 0)) {
+    await sendTelegramMessage(env, callback.message.chat.id, `Котировка ${ticker} не найдена в общей базе.`);
+    return;
+  }
+  const fetchedMs = Date.parse(quote.fetched_at);
+  if (!Number.isFinite(fetchedMs) || Date.now() - fetchedMs > 72 * 3600000) {
+    await sendTelegramMessage(env, callback.message.chat.id, "Снимок котировки старше 72 часов. Сделка временно недоступна до обновления MOEX.");
+    return;
+  }
+  await startTelegramSession(env, participant.userId, action, ticker, quote);
+  const lotSize = Math.max(1, Number(quote.lot_size || 1));
+  await sendTelegramMessage(env, callback.message.chat.id, [
+    `${action === "BUY" ? "Покупка" : "Продажа"}: ${quote.company_name} (${ticker})`,
+    `Цена: ${formatRub(quote.last_price)} за акцию`,
+    `Размер лота: ${lotSize} акций`,
+    `Цена одного лота: ${formatRub(Number(quote.last_price) * lotSize)}`,
+    `Дата торгов: ${formatTradingDate(quote.trading_date)}`,
+    "",
+    "Введите количество лотов целым числом. Для отмены отправьте /cancel.",
+  ].join("\n"));
+}
+
+async function executeTelegramTrade(env, callback, participant, updateId) {
+  const chatId = callback.message.chat.id;
+  const session = await getTelegramSession(env, participant.userId);
+  if (!session || session.state !== "AWAIT_CONFIRM") {
+    await sendTelegramMessage(env, chatId, "Нет ожидающей подтверждения операции. Найдите акцию заново.");
+    return;
+  }
+  if (Date.parse(session.expires_at) < Date.now()) {
+    await env.DB.prepare("DELETE FROM telegram_sessions WHERE telegram_user_id = ?").bind(participant.userId).run();
+    await sendTelegramMessage(env, chatId, "Время подтверждения истекло. Найдите акцию и начните операцию заново.");
+    return;
+  }
+  const duplicate = await env.DB.prepare("SELECT id FROM trades WHERE telegram_update_id = ?").bind(updateId).first();
+  if (duplicate) {
+    await sendTelegramMessage(env, chatId, `Операция уже записана. Номер сделки: ${duplicate.id}.`);
+    return;
+  }
+  const ageMs = Date.now() - Date.parse(session.quote_fetched_at || "");
+  if (!Number.isFinite(ageMs) || ageMs > 72 * 3600000) {
+    await sendTelegramMessage(env, chatId, "Котировка устарела. Сделка не выполнена; запросите обновлённую цену.");
+    await env.DB.prepare("DELETE FROM telegram_sessions WHERE telegram_user_id = ?").bind(participant.userId).run();
+    return;
+  }
+  const dailyCount = await env.DB.prepare(`
+    SELECT COUNT(*) AS count FROM trades
+    WHERE telegram_user_id = ? AND date(created_at) = date('now')
+  `).bind(participant.userId).first();
+  if (Number(dailyCount?.count || 0) >= 50) {
+    await sendTelegramMessage(env, chatId, "Достигнут учебный лимит: не более 50 сделок на участника в сутки.");
+    return;
+  }
+
+  const ticker = String(session.ticker);
+  const shares = Number(session.quantity_shares);
+  const lots = Number(session.quantity_lots);
+  const lotSize = Number(session.lot_size);
+  const price = Number(session.price_per_share);
+  const gross = Number(session.gross_amount);
+  const quoteTime = session.quote_time || null;
+  const companyName = String(session.company_name || ticker);
+  if (!Number.isSafeInteger(updateId) || !Number.isSafeInteger(shares) || shares <= 0 || !Number.isSafeInteger(lots) || lots <= 0 || !Number.isSafeInteger(lotSize) || lotSize <= 0 || !(price > 0) || !(gross > 0)) {
+    throw new Error("Invalid pending trade data");
+  }
+
+  const insertTradeBase = `
+    INSERT INTO trades (
+      telegram_update_id, telegram_user_id, display_name, side, ticker, company_name,
+      quantity_shares, lot_size, price_per_share, gross_amount, commission, quote_time, quote_source
+    )
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'MOEX ISS'
+    WHERE NOT EXISTS (SELECT 1 FROM trades WHERE telegram_update_id = ?)
+  `;
+
+  let statements;
+  if (session.action === "BUY") {
+    statements = [
+      env.DB.prepare(insertTradeBase + " AND EXISTS (SELECT 1 FROM portfolio_state WHERE id = 1 AND cash_balance >= ?)")
+        .bind(updateId, participant.userId, participant.displayName, "BUY", ticker, companyName, shares, lotSize, price, gross, quoteTime, updateId, gross),
+      env.DB.prepare(`
+        UPDATE portfolio_state SET cash_balance = ROUND(cash_balance - ?, 2), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id = 1 AND changes() = 1
+      `).bind(gross),
+      env.DB.prepare(`
+        INSERT INTO positions (ticker, company_name, quantity_shares, average_cost, updated_at)
+        SELECT ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE changes() = 1
+        ON CONFLICT(ticker) DO UPDATE SET
+          average_cost = ((positions.quantity_shares * positions.average_cost) + (excluded.quantity_shares * excluded.average_cost))
+                         / (positions.quantity_shares + excluded.quantity_shares),
+          quantity_shares = positions.quantity_shares + excluded.quantity_shares,
+          company_name = excluded.company_name,
+          updated_at = excluded.updated_at
+      `).bind(ticker, companyName, shares, price),
+    ];
+  } else {
+    const position = await env.DB.prepare("SELECT quantity_shares FROM positions WHERE ticker = ?").bind(ticker).first();
+    const available = Number(position?.quantity_shares || 0);
+    if (available < shares) {
+      await sendTelegramMessage(env, chatId, `Продажа не выполнена: в общем портфеле осталось ${available} акций ${ticker}, запрошено ${shares}.`);
+      return;
+    }
+    const fullClose = available === shares;
+    const existenceCondition = fullClose
+      ? " AND EXISTS (SELECT 1 FROM positions WHERE ticker = ? AND quantity_shares = ?)"
+      : " AND EXISTS (SELECT 1 FROM positions WHERE ticker = ? AND quantity_shares > ?)";
+    const insertBinds = [updateId, participant.userId, participant.displayName, "SELL", ticker, companyName, shares, lotSize, price, gross, quoteTime, updateId, ticker, shares];
+    const positionChange = fullClose
+      ? env.DB.prepare("DELETE FROM positions WHERE ticker = ? AND quantity_shares = ? AND changes() = 1").bind(ticker, shares)
+      : env.DB.prepare("UPDATE positions SET quantity_shares = quantity_shares - ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ticker = ? AND quantity_shares > ? AND changes() = 1").bind(shares, ticker, shares);
+    statements = [
+      env.DB.prepare(insertTradeBase + existenceCondition).bind(...insertBinds),
+      positionChange,
+      env.DB.prepare(`
+        UPDATE portfolio_state SET cash_balance = ROUND(cash_balance + ?, 2), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id = 1 AND changes() = 1
+      `).bind(gross),
+    ];
+  }
+
+  await env.DB.batch(statements);
+  const recorded = await env.DB.prepare("SELECT id FROM trades WHERE telegram_update_id = ?").bind(updateId).first();
+  if (!recorded) {
+    const state = await env.DB.prepare("SELECT cash_balance FROM portfolio_state WHERE id = 1").first();
+    const position = await env.DB.prepare("SELECT quantity_shares FROM positions WHERE ticker = ?").bind(ticker).first();
+    const reason = session.action === "BUY"
+      ? `Недостаточно средств. Доступно ${formatRub(state?.cash_balance || 0)}, требуется ${formatRub(gross)}.`
+      : `Недостаточно акций для продажи. Доступно ${Number(position?.quantity_shares || 0)}, требуется ${shares}.`;
+    await sendTelegramMessage(env, chatId, `Операция не выполнена. ${reason}`);
+    return;
+  }
+
+  await env.DB.prepare("DELETE FROM telegram_sessions WHERE telegram_user_id = ?").bind(participant.userId).run();
+  const state = await env.DB.prepare("SELECT cash_balance FROM portfolio_state WHERE id = 1").first();
+  await sendTelegramMessage(env, chatId, [
+    `✅ ${session.action === "BUY" ? "Покупка" : "Продажа"} записана в общий учебный портфель.`,
+    `Сделка №${recorded.id}`,
+    `${ticker}: ${shares} акций (${lots} лотов) × ${formatRub(price)}`,
+    `Сумма: ${formatRub(gross)}`,
+    `Новый денежный остаток: ${formatRub(state?.cash_balance || 0)}`,
+    "Дашборд обновится при следующей загрузке страницы.",
+  ].join("\n"));
+}
+
+async function handleTelegramCallback(env, callback, updateId) {
+  if (!callback?.from || !callback?.message?.chat?.id) return;
+  const participant = await ensureParticipant(env, callback.from);
+  const data = String(callback.data || "");
+  await answerTelegramCallback(env, callback.id, "Принято");
+  if (data === "PORTFOLIO") return sendPortfolioSummary(env, callback.message.chat.id);
+  if (data === "CANCEL") {
+    await env.DB.prepare("DELETE FROM telegram_sessions WHERE telegram_user_id = ?").bind(participant.userId).run();
+    return sendTelegramMessage(env, callback.message.chat.id, "Операция отменена.");
+  }
+  if (data === "CONFIRM") return executeTelegramTrade(env, callback, participant, updateId);
+  const match = /^(BUY|SELL)\|([A-Z0-9._-]{1,20})$/.exec(data);
+  if (match) return startTradeFromCallback(env, callback, participant, match[1], match[2]);
+  await sendTelegramMessage(env, callback.message.chat.id, "Неизвестная команда кнопки. Найдите акцию заново.");
+}
+
+async function telegramWebhook(request, env) {
+  if (!env.DB) return errorResponse(request, "D1 binding DB не подключён к Worker.", 503);
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
+    return errorResponse(request, "Telegram secrets are not configured in Worker.", 503);
+  }
+  const supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+  if (!constantTimeEqual(supplied, env.TELEGRAM_WEBHOOK_SECRET)) {
+    return errorResponse(request, "Недействительный Telegram webhook secret.", 401);
+  }
+  let update;
+  try { update = await request.json(); } catch { return errorResponse(request, "Некорректный JSON от Telegram.", 400); }
+  const updateId = Number(update?.update_id);
+  try {
+    if (update?.message) await handleTelegramMessage(env, update.message, updateId);
+    else if (update?.callback_query) await handleTelegramCallback(env, update.callback_query, updateId);
+    return jsonResponse(request, { ok: true, received: true });
+  } catch (error) {
+    console.error("Telegram webhook processing failed:", error);
+    return errorResponse(request, "Не удалось обработать обновление Telegram. Проверьте логи Worker.", 500);
+  }
+}
+
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -367,6 +883,11 @@ export default {
     }
 
     try {
+      if (url.pathname === "/api/telegram/webhook") {
+        if (method !== "POST") return errorResponse(request, "Для Telegram webhook требуется POST.", 405);
+        return await telegramWebhook(request, env);
+      }
+
       if (url.pathname === "/api/internal/moex-snapshot") {
         if (method !== "POST") return errorResponse(request, "Для этого маршрута требуется POST.", 405);
         return await ingestMoexSnapshot(request, env);
@@ -380,7 +901,7 @@ export default {
         return jsonResponse(request, {
           ok: true,
           service: "MOEX Paper Portfolio API",
-          version: "0.3.0",
+          version: "0.4.0",
           endpoints: [
             "/api/health",
             "/api/portfolio",
@@ -388,6 +909,7 @@ export default {
             "/api/quotes",
             "/api/quote?ticker=SBER",
             "POST /api/internal/moex-snapshot (protected)",
+            "POST /api/telegram/webhook (Telegram secret protected)",
           ],
         });
       }

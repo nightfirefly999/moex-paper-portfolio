@@ -32,6 +32,47 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install official Russian CA certificates
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ROOT_SOURCE="russian_trusted_root_ca.cer"
+          SUB_SOURCE="russian_trusted_sub_ca.cer"
+          SUB_2024_SOURCE="russian_trusted_sub_ca_2024.cer"
+
+          for file in "$ROOT_SOURCE" "$SUB_SOURCE" "$SUB_2024_SOURCE"; do
+            if [[ ! -s "$file" ]]; then
+              echo "Missing certificate file: $file"
+              echo "The same lowercase certificate files are required by the MOEX quote workflow."
+              exit 1
+            fi
+          done
+
+          install_cert() {
+            local source_file="$1"
+            local target_file="$2"
+            local temporary_file
+            temporary_file="$(mktemp)"
+            if openssl x509 -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            elif openssl x509 -inform DER -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            else
+              echo "Cannot parse certificate: $source_file"
+              rm -f "$temporary_file"
+              exit 1
+            fi
+            sudo install -m 0644 "$temporary_file" "/usr/local/share/ca-certificates/$target_file"
+            rm -f "$temporary_file"
+          }
+
+          install_cert "$ROOT_SOURCE" "russian-trusted-root-ca.crt"
+          install_cert "$SUB_SOURCE" "russian-trusted-sub-ca.crt"
+          install_cert "$SUB_2024_SOURCE" "russian-trusted-sub-ca-2024.crt"
+          sudo update-ca-certificates
+          echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
+
       - name: Install HTML parser
         run: python -m pip install --disable-pip-version-check beautifulsoup4 lxml
 

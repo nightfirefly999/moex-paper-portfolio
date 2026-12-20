@@ -1,0 +1,30 @@
+name: TATN dividend tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/sync_company_dividends.py'
+      - 'tests/test_tatneft_dividends_v012.py'
+      - '.github/workflows/tatn-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tatn-unit-tests:
+    name: Run TATN dividend unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run TATN tests
+        run: python -m unittest discover -s tests -p 'test_tatneft_dividends_v012.py' -v

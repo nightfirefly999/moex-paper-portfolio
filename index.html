@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Публичный учебный виртуальный портфель акций Московской биржи." />
+  <title>MOEX Paper Portfolio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --panel: #111a2d;
+      --panel-2: #151f35;
+      --panel-3: #0e1729;
+      --line: rgba(167, 187, 221, .13);
+      --text: #eef4ff;
+      --muted: #91a1bd;
+      --muted-2: #6f809e;
+      --accent: #9de56b;
+      --accent-2: #c3f49e;
+      --blue: #79b8ff;
+      --radius: 18px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(900px 500px at 85% -10%, rgba(56,112,159,.18), transparent 60%), var(--bg); color: var(--text); }
+    button, input { font: inherit; }
+    .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
+    aside { padding: 26px 18px; border-right: 1px solid var(--line); background: rgba(9,15,29,.72); }
+    .brand { display:flex; align-items:center; gap:12px; padding: 0 10px 30px; }
+    .brand-mark { width:38px; height:38px; display:grid; place-items:center; border-radius:12px; background:linear-gradient(145deg,#b8f58f,#68bc62); color:#102015; font-size:19px; font-weight:900; box-shadow:0 8px 26px rgba(145,224,105,.17); }
+    .brand-name { font-weight:750; letter-spacing:-.03em; line-height:1.15; }
+    .brand-sub { color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.15em; margin-top:4px; }
+    .nav-label { color:var(--muted-2); font-size:10px; font-weight:700; letter-spacing:.14em; text-transform:uppercase; padding:10px 12px; }
+    .nav { display:grid; gap:6px; }
+    .nav button { width:100%; display:flex; align-items:center; gap:12px; border:1px solid transparent; border-radius:11px; padding:11px 12px; color:var(--muted); background:transparent; text-align:left; cursor:pointer; transition:.18s ease; }
+    .nav button:hover { color:var(--text); background:rgba(255,255,255,.035); }
+    .nav button.active { color:var(--accent-2); background:rgba(157,229,107,.09); border-color:rgba(157,229,107,.14); }
+    .nav-icon { width:20px; text-align:center; font-size:16px; }
+    .side-note { margin:34px 7px 0; padding:14px; border:1px solid var(--line); border-radius:14px; background:rgba(255,255,255,.025); }
+    .side-note strong { display:block; font-size:12px; margin-bottom:6px; }
+    .side-note p { color:var(--muted); font-size:11px; line-height:1.55; margin:0; }
+    main { min-width:0; padding:30px clamp(18px, 4vw, 52px) 48px; max-width:1600px; width:100%; margin:0 auto; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; gap:18px; margin-bottom:30px; }
+    .eyebrow { color:var(--accent); font-size:10px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; margin-bottom:8px; }
+    h1 { font-size:clamp(25px,3vw,34px); letter-spacing:-.045em; margin:0; font-weight:720; }
+    .subtitle { color:var(--muted); margin-top:8px; font-size:13px; }
+    .top-actions { display:flex; align-items:center; gap:10px; }
+    .status { display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:999px; padding:9px 13px; color:var(--muted); font-size:11px; white-space:nowrap; background:rgba(255,255,255,.025); }
+    .dot { width:7px; height:7px; border-radius:50%; background:#e9bd67; box-shadow:0 0 0 4px rgba(233,189,103,.10); }
+    .date { color:var(--muted); font-size:12px; white-space:nowrap; }
+    .notice { display:flex; gap:12px; align-items:flex-start; border:1px solid rgba(121,184,255,.2); background:rgba(72,134,199,.075); padding:14px 16px; border-radius:14px; margin-bottom:22px; }
+    .notice-icon { color:var(--blue); font-size:17px; line-height:1.2; }
+    .notice strong { display:block; font-size:12px; margin-bottom:4px; }
+    .notice p { color:#aabbd5; font-size:11px; line-height:1.55; margin:0; }
+    .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-bottom:18px; }
+    .card { border:1px solid var(--line); border-radius:var(--radius); background:linear-gradient(155deg,rgba(23,34,57,.92),rgba(15,24,42,.94)); box-shadow:0 12px 35px rgba(0,0,0,.10); }
+    .metric { padding:18px 19px; min-height:128px; }
+    .metric-head { display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:11px; gap:8px; }
+    .metric-icon { color:var(--muted-2); font-size:16px; }
+    .metric-value { font-size:clamp(21px,2.4vw,27px); letter-spacing:-.04em; font-weight:720; margin-top:17px; font-variant-numeric:tabular-nums; }
+    .metric-foot { color:var(--muted-2); font-size:10px; margin-top:6px; }
+    .content-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(280px,.85fr); gap:16px; margin-bottom:16px; }
+    .section-card { padding:20px; min-width:0; }
+    .section-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:18px; }
+    h2 { font-size:14px; letter-spacing:-.02em; margin:0; font-weight:680; }
+    .section-desc { color:var(--muted); font-size:10px; margin-top:5px; }
+    .period { color:var(--muted); border:1px solid var(--line); border-radius:8px; padding:6px 9px; font-size:10px; white-space:nowrap; }
+    .chart-empty { height:218px; border:1px dashed rgba(160,181,217,.18); border-radius:13px; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:20px; background:linear-gradient(180deg,rgba(255,255,255,.012),transparent); }
+    .chart-symbol { width:42px; height:42px; border-radius:13px; display:grid; place-items:center; color:var(--accent); background:rgba(157,229,107,.09); font-size:20px; margin-bottom:12px; }
+    .chart-empty strong { font-size:12px; }
+    .chart-empty span { max-width:310px; color:var(--muted); font-size:10px; line-height:1.55; margin-top:6px; }
+    .allocation-empty { display:flex; align-items:center; gap:15px; padding:12px 0 17px; }
+    .donut { width:112px; height:112px; border-radius:50%; border:12px solid rgba(150,171,205,.12); display:grid; place-items:center; flex:0 0 auto; }
+    .donut-inner { color:var(--muted); font-size:10px; text-align:center; line-height:1.4; }
+    .legend { display:grid; gap:10px; width:100%; }
+    .legend-row { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--muted); font-size:10px; }
+    .legend-label { display:flex; align-items:center; gap:7px; }
+    .legend-dot { width:7px; height:7px; border-radius:2px; background:#8292ae; }
+    .legend-row b { color:var(--text); font-weight:600; }
+    .empty-small { color:var(--muted); text-align:center; font-size:10px; padding:8px 0 0; }
+    .table-card { padding:20px; }
+    .table-wrap { overflow-x:auto; }
+    table { border-collapse:collapse; width:100%; min-width:540px; }
+    th { color:var(--muted-2); font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.1em; text-align:left; padding:12px 10px; border-bottom:1px solid var(--line); }
+    td { color:var(--muted); font-size:11px; padding:15px 10px; border-bottom:1px solid rgba(167,187,221,.07); }
+    .table-empty { text-align:center; padding:28px 12px; color:var(--muted); font-size:11px; }
+    .table-empty span { display:block; color:var(--muted-2); margin-top:5px; font-size:10px; }
+    .footer { display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; color:var(--muted-2); font-size:10px; margin-top:22px; padding:0 3px; }
+    .view { display:none; }
+    .view.active { display:block; }
+    .placeholder-panel { padding:34px 22px; text-align:center; color:var(--muted); }
+    .placeholder-panel .big-icon { font-size:28px; margin-bottom:12px; }
+    .placeholder-panel strong { display:block; color:var(--text); font-size:14px; margin-bottom:7px; }
+    .placeholder-panel p { margin:0 auto; max-width:430px; font-size:11px; line-height:1.6; }
+    @media (max-width:1050px) { .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .content-grid { grid-template-columns:1fr; } }
+    @media (max-width:720px) {
+      .app { display:block; }
+      aside { padding:14px 15px; border-right:0; border-bottom:1px solid var(--line); }
+      .brand { padding:0 4px 13px; }
+      .nav-label,.side-note { display:none; }
+      .nav { display:flex; overflow-x:auto; gap:6px; padding-bottom:2px; }
+      .nav button { width:auto; flex:0 0 auto; padding:9px 11px; font-size:11px; }
+      main { padding:22px 15px 35px; }
+      .topbar { align-items:flex-start; margin-bottom:20px; }
+      .top-actions { align-items:flex-end; flex-direction:column; gap:7px; }
+      .status { padding:7px 9px; font-size:9px; }
+      .date { font-size:10px; }
+      .metrics { gap:9px; }
+      .metric { padding:14px; min-height:112px; }
+      .metric-foot { line-height:1.4; }
+      .section-card,.table-card { padding:15px; }
+      .allocation-empty { align-items:flex-start; }
+      .donut { width:88px; height:88px; border-width:9px; }
+    }
+    @media (max-width:390px) { .metrics { grid-template-columns:1fr 1fr; } .metric-value { font-size:20px; } .eyebrow { font-size:9px; } }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside>
+      <div class="brand">
+        <div class="brand-mark">M</div>
+        <div><div class="brand-name">MOEX Paper</div><div class="brand-sub">Collective portfolio</div></div>
+      </div>
+      <div class="nav-label">Рабочее пространство</div>
+      <nav class="nav" aria-label="Разделы">
+        <button class="active" data-view="overview"><span class="nav-icon">▦</span>Обзор</button>
+        <button data-view="portfolio"><span class="nav-icon">◫</span>Портфель</button>
+        <button data-view="trades"><span class="nav-icon">⇄</span>Журнал сделок</button>
+      </nav>
+      <div class="side-note">
+        <strong>Учебный режим</strong>
+        <p>Все операции виртуальные. Реальные деньги и брокерские счета не используются.</p>
+      </div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div>
+          <div class="eyebrow">Публичный учебный проект</div>
+          <h1 id="page-title">Общий портфель</h1>
+          <div class="subtitle">Единая виртуальная инвестиционная модель на акциях Московской биржи</div>
+        </div>
+        <div class="top-actions">
+          <div class="status"><span class="dot"></span> Демонстрация · данные не подключены</div>
+          <div class="date" id="today"></div>
+        </div>
+      </header>
+
+      <section class="view active" id="overview">
+        <div class="notice">
+          <div class="notice-icon">ⓘ</div>
+          <div><strong>Это первая версия интерфейса</strong><p>Сейчас показан пустой учебный портфель. Котировки MOEX, база сделок и Telegram-бот ещё не подключены. Поэтому на этой странице нет текущих рыночных цен и результатов торговли.</p></div>
+        </div>
+
+        <div class="metrics">
+          <article class="card metric"><div class="metric-head"><span>Стоимость портфеля</span><span class="metric-icon">◈</span></div><div class="metric-value">1 000 000 ₽</div><div class="metric-foot">Предварительный стартовый капитал</div></article>
+          <article class="card metric"><div class="metric-head"><span>Свободные средства</span><span class="metric-icon">₽</span></div><div class="metric-value">1 000 000 ₽</div><div class="metric-foot">Пока нет виртуальных покупок</div></article>
+          <article class="card metric"><div class="metric-head"><span>Доходность</span><span class="metric-icon">↗</span></div><div class="metric-value">0,00%</div><div class="metric-foot">Будет рассчитываться по сделкам и котировкам</div></article>
+          <article class="card metric"><div class="metric-head"><span>Количество сделок</span><span class="metric-icon">⇄</span></div><div class="metric-value">0</div><div class="metric-foot">Общий журнал всех участников</div></article>
+        </div>
+
+        <div class="content-grid">
+          <article class="card section-card">
+            <div class="section-head"><div><h2>Динамика капитала</h2><div class="section-desc">История стоимости общего портфеля</div></div><div class="period">Всё время</div></div>
+            <div class="chart-empty"><div class="chart-symbol">⌁</div><strong>График появится после первых сделок</strong><span>Здесь будет отображаться изменение стоимости портфеля с учётом денежных остатков, акций и дивидендов.</span></div>
+          </article>
+          <article class="card section-card">
+            <div class="section-head"><div><h2>Структура портфеля</h2><div class="section-desc">Доли активов в общей стоимости</div></div></div>
+            <div class="allocation-empty"><div class="donut"><div class="donut-inner">Нет<br>активов</div></div><div class="legend"><div class="legend-row"><span class="legend-label"><i class="legend-dot"></i>Акции</span><b>0%</b></div><div class="legend-row"><span class="legend-label"><i class="legend-dot" style="background:#9de56b"></i>Денежные средства</span><b>100%</b></div></div></div>
+            <div class="empty-small">Распределение обновится после первой покупки.</div>
+          </article>
+        </div>
+
+        <article class="card table-card">
+          <div class="section-head"><div><h2>Последние сделки</h2><div class="section-desc">Общие операции всех участников</div></div><div class="period">0 операций</div></div>
+          <div class="table-wrap"><table><thead><tr><th>Дата и время</th><th>Участник</th><th>Операция</th><th>Инструмент</th><th>Количество</th><th>Цена</th></tr></thead><tbody><tr><td class="table-empty" colspan="6">Сделок пока нет<span>Подключим журнал после настройки базы данных.</span></td></tr></tbody></table></div>
+        </article>
+      </section>
+
+      <section class="view" id="portfolio">
+        <article class="card placeholder-panel"><div class="big-icon">◫</div><strong>Состав общего портфеля</strong><p>Здесь появятся позиции по тикерам: количество акций, средняя цена виртуальной покупки, текущая котировка, стоимость позиции и финансовый результат. Данные будут загружаться из общей базы.</p></article>
+      </section>
+
+      <section class="view" id="trades">
+        <article class="card placeholder-panel"><div class="big-icon">⇄</div><strong>Единый журнал сделок</strong><p>Здесь будут храниться все подтверждённые виртуальные покупки и продажи с датой, участником, тикером, количеством и ценой исполнения. Исправления и отмены будут отдельно фиксироваться в истории.</p></article>
+      </section>
+
+      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.1 · MOEX ISS не подключён</span></footer>
+    </main>
+  </div>
+  <script>
+    const dateNode = document.getElementById('today');
+    dateNode.textContent = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+
+    const titles = { overview: 'Общий портфель', portfolio: 'Состав портфеля', trades: 'Журнал сделок' };
+    document.querySelectorAll('[data-view]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const target = button.dataset.view;
+        document.querySelectorAll('[data-view]').forEach((item) => item.classList.toggle('active', item === button));
+        document.querySelectorAll('.view').forEach((section) => section.classList.toggle('active', section.id === target));
+        document.getElementById('page-title').textContent = titles[target];
+      });
+    });
+  </script>
+</body>
+</html>

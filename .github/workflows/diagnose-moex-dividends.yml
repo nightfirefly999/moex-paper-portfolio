@@ -1,0 +1,152 @@
+name: Diagnose MOEX dividend coverage
+
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: "Comma-separated MOEX tickers to inspect"
+        required: true
+        default: "SBER,GAZP,LKOH,YDEX,TATN"
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose-dividends:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install official Russian NCA certificates for MOEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in russian_trusted_root_ca.cer russian_trusted_sub_ca.cer russian_trusted_sub_ca_2024.cer; do
+            if [[ ! -s "$file" ]]; then
+              echo "Missing certificate file: $file"
+              exit 1
+            fi
+          done
+          install_cert() {
+            local src="$1" dst="$2" tmp
+            tmp="$(mktemp)"
+            if openssl x509 -in "$src" -out "$tmp" 2>/dev/null; then
+              :
+            elif openssl x509 -inform DER -in "$src" -out "$tmp" 2>/dev/null; then
+              :
+            else
+              echo "Cannot parse certificate: $src"
+              rm -f "$tmp"
+              exit 1
+            fi
+            sudo install -m 0644 "$tmp" "/usr/local/share/ca-certificates/$dst"
+            rm -f "$tmp"
+          }
+          install_cert russian_trusted_root_ca.cer russian-trusted-root-ca.crt
+          install_cert russian_trusted_sub_ca.cer russian-trusted-sub-ca.crt
+          install_cert russian_trusted_sub_ca_2024.cer russian-trusted-sub-ca-2024.crt
+          sudo update-ca-certificates
+
+      - name: Inspect direct dividend blocks and ISIN-linked security aliases
+        env:
+          TICKERS: ${{ inputs.tickers || 'SBER,GAZP,LKOH,YDEX,TATN' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, socket, time, urllib.error, urllib.parse, urllib.request
+
+          BASE = "https://iss.moex.com/iss"
+          context = __import__("ssl").create_default_context()
+
+          def get_json(path, attempts=3):
+              url = BASE + path
+              req = urllib.request.Request(url, headers={
+                  "Accept": "application/json",
+                  "User-Agent": "MOEX-Paper-Portfolio-dividend-diagnostic/0.1"
+              })
+              last = None
+              for attempt in range(1, attempts + 1):
+                  try:
+                      with urllib.request.urlopen(req, timeout=25, context=context) as resp:
+                          return json.loads(resp.read().decode("utf-8"))
+                  except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as exc:
+                      last = exc
+                      if attempt == attempts:
+                          raise
+                      delay = 2 ** attempt
+                      print(f"  retry {attempt}/{attempts} in {delay}s: {type(exc).__name__}")
+                      time.sleep(delay)
+              raise last
+
+          def rows(block):
+              if not isinstance(block, dict):
+                  return []
+              data = block.get("data") or []
+              if data and isinstance(data[0], dict):
+                  return [{str(k).lower(): v for k, v in row.items()} for row in data]
+              cols = block.get("columns") or []
+              return [{str(k).lower(): v for k, v in zip(cols, row)} for row in data]
+
+          tickers = []
+          for raw in os.environ.get("TICKERS", "SBER,GAZP,LKOH,YDEX,TATN").split(","):
+              t = raw.strip().upper()
+              if t and t not in tickers:
+                  tickers.append(t)
+          if not tickers:
+              raise SystemExit("No tickers supplied")
+
+          for ticker in tickers:
+              print(f"\n=== {ticker} ===")
+              try:
+                  # The ISS security finder supports searches by ticker, company name and identifiers.
+                  found = get_json("/securities.json?" + urllib.parse.urlencode({
+                      "q": ticker, "iss.meta": "off", "iss.json": "extended"
+                  }))
+                  found_rows = rows(found.get("securities"))
+                  print(f"security finder: {len(found_rows)} row(s); block columns={found.get('securities', {}).get('columns', [])}")
+                  exact = [r for r in found_rows if str(r.get("secid", "")).upper() == ticker]
+                  selected = exact[0] if exact else (found_rows[0] if found_rows else {})
+                  isin = str(selected.get("isin") or "").strip().upper()
+                  print(f"matched SECID={selected.get('secid')}; ISIN={isin or 'not present in finder row'}")
+
+                  candidates = {ticker}
+                  if isin:
+                      by_isin = get_json("/securities.json?" + urllib.parse.urlencode({
+                          "q": isin, "iss.meta": "off", "iss.json": "extended"
+                      }))
+                      alias_rows = rows(by_isin.get("securities"))
+                      for row in alias_rows:
+                          secid = str(row.get("secid") or "").strip().upper()
+                          row_isin = str(row.get("isin") or "").strip().upper()
+                          if secid and (not row_isin or row_isin == isin):
+                              candidates.add(secid)
+                      candidates = set(sorted(candidates)[:10])
+                      print("ISIN-linked candidates (limited to 10): " + ", ".join(sorted(candidates)))
+                  else:
+                      print("ISIN alias search skipped; direct SECID will still be tested")
+
+                  total_rows = 0
+                  for candidate in sorted(candidates):
+                      path = "/securities/" + urllib.parse.quote(candidate, safe="") + "/dividends.json"
+                      for mode in ("compact", "extended"):
+                          payload = get_json(path + "?" + urllib.parse.urlencode({
+                              "iss.meta": "off", "iss.json": mode
+                          }))
+                          block = payload.get("dividends")
+                          event_rows = rows(block)
+                          count = len(event_rows)
+                          cols = (block or {}).get("columns", []) if isinstance(block, dict) else []
+                          print(f"dividends {candidate} ({mode}): rows={count}; columns={cols}")
+                          if count:
+                              total_rows += count
+                              # Print only a small, non-sensitive sample to make the field mapping inspectable.
+                              print("  sample=" + json.dumps(event_rows[:2], ensure_ascii=False, default=str)[:1800])
+                          elif block is None:
+                              print("  top-level blocks=" + ", ".join(sorted(payload.keys())))
+                  print(f"SUMMARY {ticker}: {total_rows} row(s) across direct/ISIN-linked SECIDs")
+              except Exception as exc:
+                  print(f"DIAGNOSTIC ERROR {ticker}: {type(exc).__name__}: {exc}")
+          PY

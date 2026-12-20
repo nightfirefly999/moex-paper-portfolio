@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sync public dividend histories from official issuer investor-relations pages.
 
-v0.12: keeps the existing SBER/LKOH/YDEX/GAZP ingestion model and reads
+v0.12.2: keeps the existing SBER/LKOH/YDEX/GAZP ingestion model and reads
 Tatneft notices from AZIPI, where the issuer disclosures are publicly accessible.
 Only issuer-published facts are stored; missing payment dates are not inferred.
 """
@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-VERSION = "0.12.1"
+VERSION = "0.12.2"
 WORKER_URL = (os.environ.get("WORKER_URL") or "").strip().rstrip("/")
 INGEST_TOKEN = (os.environ.get("INGEST_TOKEN") or "").strip()
 
@@ -595,10 +595,43 @@ def parse_tatneft_notices(pages: dict[str, str]) -> list[dict[str, Any]]:
     if not page:
         raise RuntimeError("Tatneft 9M26 recommendation notice is missing")
     text = _document_text(page).lower()
-    if not all(token in text for token in (
-        "ru0009033591", "9 месяцев 2026 года", "31 рубль 44 копейки", "10 января 2027"
-    )):
-        raise RuntimeError("Tatneft 9M26 recommendation did not match ordinary-share fields")
+    compact = re.sub(r"\s+", "", text)
+
+    # The official AZIPI notice uses the long Russian date and amount wording.
+    # Historical regression fixtures may use the equivalent numeric date and/or
+    # decimal amount. Accept both representations, but keep the exact 31.44 RUB
+    # incremental amount distinct from the 64.32 RUB aggregate stated in the same
+    # recommendation.
+    has_ordinary_isin = "ru0009033591" in compact
+    has_ordinary_share_wording = bool(re.search(r"обыкновенн\w*", text))
+    has_period = bool(re.search(r"\b9\s+месяц(?:ев|а)\s+2026\s+года\b", text))
+    has_incremental_amount = bool(
+        re.search(
+            r"\b31\s+руб(?:ль|ля|лей)\s+44\s+коп(?:ейка|ейки|еек)\b",
+            text,
+        )
+        or re.search(r"(?<!\d)31[,.]44(?!\d)", compact)
+    )
+    has_record_date = bool(
+        re.search(r"\b10\s+января\s+2027(?:\s+года)?\b", text)
+        or re.search(r"\b10[./-]0?1[./-]2027\b", text)
+    )
+
+    if not all((has_ordinary_isin, has_ordinary_share_wording, has_period,
+                has_incremental_amount, has_record_date)):
+        missing = [
+            name for name, matched in (
+                ("ordinary-share ISIN", has_ordinary_isin),
+                ("ordinary-share wording", has_ordinary_share_wording),
+                ("9M 2026 period", has_period),
+                ("incremental 31.44 RUB amount", has_incremental_amount),
+                ("10.01.2027 record date", has_record_date),
+            ) if not matched
+        ]
+        raise RuntimeError(
+            "Tatneft 9M26 recommendation did not match ordinary-share fields; "
+            "missing: " + ", ".join(missing)
+        )
     events.append(make_event(
         "TATN", "9 месяцев 2026 года — дополнительный дивиденд", 31.44,
         source_url=TATNEFT_9M26_RECOMMENDATION,

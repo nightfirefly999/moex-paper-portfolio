@@ -9,12 +9,79 @@ permissions:
 jobs:
   check-moex:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
-      - name: Test HTTPS connection to MOEX ISS
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install official Russian NCA certificates for MOEX
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ROOT_SOURCE="russian_trusted_root_ca.cer"
+          SUB_SOURCE="russian_trusted_sub_ca.cer"
+          SUB_2024_SOURCE="russian_trusted_sub_ca_2024.cer"
+
+          for file in "$ROOT_SOURCE" "$SUB_SOURCE" "$SUB_2024_SOURCE"; do
+            if [[ ! -s "$file" ]]; then
+              echo "Missing certificate file: $file"
+              echo "Download all three official NCA certificates from https://www.gosuslugi.ru/crt and upload them to the repository root."
+              exit 1
+            fi
+          done
+
+          install_cert() {
+            local source_file="$1"
+            local target_file="$2"
+            local temporary_file
+            temporary_file="$(mktemp)"
+
+            # Accept either PEM or DER encoding, but always install PEM .crt files.
+            if openssl x509 -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            elif openssl x509 -inform DER -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            else
+              echo "Cannot parse certificate: $source_file"
+              rm -f "$temporary_file"
+              exit 1
+            fi
+
+            openssl x509 -in "$temporary_file" -noout -subject -issuer -dates
+            sudo install -m 0644 "$temporary_file" "/usr/local/share/ca-certificates/$target_file"
+            rm -f "$temporary_file"
+          }
+
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates openssl
+          install_cert "$ROOT_SOURCE" "russian-trusted-root-ca.crt"
+          install_cert "$SUB_SOURCE" "russian-trusted-sub-ca.crt"
+          install_cert "$SUB_2024_SOURCE" "russian-trusted-sub-ca-2024.crt"
+          sudo update-ca-certificates
+
+      - name: Verify TLS certificate chain to MOEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl s_client \
+            -connect iss.moex.com:443 \
+            -servername iss.moex.com \
+            -verify_return_error \
+            </dev/null 2>&1 | tee /tmp/moex-tls-check.log
+
+          if ! grep -q "Verify return code: 0 (ok)" /tmp/moex-tls-check.log; then
+            echo "TLS verification against iss.moex.com did not succeed."
+            exit 1
+          fi
+          echo "RESULT: TLS certificate chain is trusted by this runner."
+
+      - name: Test MOEX ISS JSON endpoint with Python
+        shell: bash
         run: |
           python - <<'PY'
           import json
+          import ssl
           import sys
           import urllib.request
 
@@ -27,22 +94,19 @@ jobs:
               url,
               headers={
                   "Accept": "application/json",
-                  "User-Agent": "MOEX-Paper-Portfolio-connectivity-test/1.0",
+                  "User-Agent": "MOEX-Paper-Portfolio-connectivity-test/1.2",
               },
           )
 
           try:
-              with urllib.request.urlopen(request, timeout=25) as response:
+              context = ssl.create_default_context()
+              with urllib.request.urlopen(request, timeout=25, context=context) as response:
                   status = response.status
                   final_url = response.geturl()
                   payload = json.loads(response.read().decode("utf-8"))
           except Exception as exc:
               print(f"MOEX HTTPS request FAILED: {type(exc).__name__}: {exc}")
               sys.exit(1)
-
-          print(f"HTTP status: {status}")
-          print(f"Final URL scheme: {final_url.split(':', 1)[0]}")
-          print("TLS certificate validation: enabled (standard runner trust store)")
 
           def first_row(block_name):
               block = payload.get(block_name) or {}
@@ -55,10 +119,13 @@ jobs:
           security = first_row("securities")
           market = first_row("marketdata")
 
+          print(f"HTTP status: {status}")
+          print(f"Final URL scheme: {final_url.split(':', 1)[0]}")
+          print("TLS certificate validation: enabled")
           print(f"Security: {security.get('SHORTNAME') or security.get('SECNAME') or 'SBER'}")
           print(f"Ticker: {security.get('SECID') or market.get('SECID') or 'SBER'}")
           print(f"LAST: {market.get('LAST')}")
           print(f"UPDATETIME: {market.get('UPDATETIME') or market.get('LASTTRADETIME')}")
           print(f"TRADEDATE: {market.get('TRADEDATE')}")
-          print("RESULT: GitHub Actions runner reached MOEX ISS over HTTPS and parsed JSON.")
+          print("RESULT: GitHub Actions runner reached MOEX ISS over verified HTTPS and parsed JSON.")
           PY

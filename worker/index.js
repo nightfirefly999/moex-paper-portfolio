@@ -1,4 +1,3 @@
-// Cloudflare Workers Builds: deployment trigger.
 /**
  * MOEX Paper Portfolio API — Cloudflare Worker
  *
@@ -212,6 +211,46 @@ async function getTrades(request, env, url) {
   });
 }
 
+async function getQuotes(request, env, url) {
+  if (!env.DB) return errorResponse(request, "D1 binding DB не подключён к Worker.", 503);
+
+  const rawLimit = Number(url.searchParams.get("limit") || 100);
+  const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 500) : 100;
+  const { results = [] } = await env.DB.prepare(`
+    SELECT ticker, company_name, last_price, quote_time, trading_date, fetched_at, source
+    FROM market_quotes
+    WHERE last_price IS NOT NULL AND last_price > 0
+    ORDER BY ticker ASC
+    LIMIT ?
+  `).bind(limit).all();
+
+  const now = Date.now();
+  const quotes = results.map((row) => {
+    const fetchedMs = Date.parse(row.fetched_at);
+    const ageSeconds = Number.isFinite(fetchedMs)
+      ? Math.max(0, Math.floor((now - fetchedMs) / 1000))
+      : null;
+    return {
+      ticker: row.ticker,
+      company_name: row.company_name,
+      last_price: Number(row.last_price),
+      quote_time: row.quote_time,
+      trading_date: row.trading_date,
+      fetched_at: row.fetched_at,
+      age_seconds: ageSeconds,
+      stale: ageSeconds == null ? true : ageSeconds > 1800,
+      source: row.source,
+    };
+  });
+
+  return jsonResponse(request, {
+    ok: true,
+    count: quotes.length,
+    quotes,
+    source: "Cloudflare D1 · MOEX ISS snapshots",
+  });
+}
+
 async function getQuote(request, env, url) {
   if (!env.DB) return errorResponse(request, "D1 binding DB не подключён к Worker.", 503);
 
@@ -341,11 +380,12 @@ export default {
         return jsonResponse(request, {
           ok: true,
           service: "MOEX Paper Portfolio API",
-          version: "0.2.0",
+          version: "0.3.0",
           endpoints: [
             "/api/health",
             "/api/portfolio",
             "/api/trades",
+            "/api/quotes",
             "/api/quote?ticker=SBER",
             "POST /api/internal/moex-snapshot (protected)",
           ],
@@ -354,6 +394,7 @@ export default {
       if (url.pathname === "/api/health") return await getHealth(request, env);
       if (url.pathname === "/api/portfolio") return await getPortfolio(request, env);
       if (url.pathname === "/api/trades") return await getTrades(request, env, url);
+      if (url.pathname === "/api/quotes") return await getQuotes(request, env, url);
       if (url.pathname === "/api/quote") return await getQuote(request, env, url);
       return errorResponse(request, "Маршрут не найден.", 404);
     } catch (error) {

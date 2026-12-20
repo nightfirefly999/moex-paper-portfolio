@@ -206,7 +206,7 @@
       <section class="view active" id="overview">
         <div class="notice">
           <div class="notice-icon">ⓘ</div>
-          <div><strong>Учебная модель · без реальных денежных операций</strong><p>Котировки обновляются из MOEX ISS каждые 5 минут в официальные торговые часы и сохраняются в общей базе Cloudflare D1. История дивидендных событий также загружается в D1 отдельной ежедневной синхронизацией.</p></div>
+          <div><strong>Учебная модель · без реальных денежных операций</strong><p>Котировки обновляются из MOEX ISS каждые 5 минут в официальные торговые часы и сохраняются в общей базе Cloudflare D1. История дивидендов загружается в D1 из официальных источников компаний отдельной ежедневной синхронизацией.</p></div>
         </div>
 
 
@@ -237,7 +237,7 @@
             <div class="quote-grid">
               <div class="quote-tile"><div class="quote-label">Последняя доступная цена</div><div class="quote-value" id="quote-price">—</div><div class="quote-sub" id="quote-time">Ожидаем ответ MOEX ISS</div></div>
               <div class="quote-tile"><div class="quote-label">Изменение с начала года</div><div class="quote-value" id="ytd-value">—</div><div class="quote-sub" id="ytd-note">Сравнение с последней ценой закрытия прошлого года</div></div>
-              <div class="quote-tile"><div class="quote-label">Дивидендные события</div><div class="quote-value" id="dividend-count">—</div><div class="quote-sub" id="dividend-year-note">Записи в истории MOEX ISS</div></div>
+              <div class="quote-tile"><div class="quote-label">Дивидендные события</div><div class="quote-value" id="dividend-count">—</div><div class="quote-sub" id="dividend-year-note">Записи из официальных источников</div></div>
             </div>
             <div class="market-lower">
               <section class="market-subpanel">
@@ -246,10 +246,10 @@
                 <div class="chart-caption"><span id="chart-from">—</span><span id="chart-to">—</span></div>
               </section>
               <section class="market-subpanel">
-                <h3>История дивидендов</h3><div class="section-desc">Данные корпоративных событий MOEX ISS</div>
+                <h3>История дивидендов</h3><div class="section-desc">Официальные сведения эмитента с указанием первоисточника</div>
                 <div id="dividend-state" class="dividend-state">Загружаем историю дивидендов…</div>
                 <div id="dividend-events" class="dividend-events"></div>
-                <div class="data-caveat">Дата закрытия реестра — не дата фактического перечисления денег. Запись в ISS подтверждает наличие события в истории биржи, но сама по себе не доказывает дату выплаты. Исторические записи по старым тикерам могут быть неполными.</div>
+                <div class="data-caveat">Дата закрытия реестра — не дата фактического перечисления денег. Статус «выплачено» отображается только при наличии прямого подтверждения эмитента. Если дата или статус не опубликованы в источнике, они не заполняются предположениями.</div>
               </section>
             </div>
           </div>
@@ -269,9 +269,9 @@
         </article>
 
         <article class="card table-card" style="margin-bottom:16px">
-          <div class="section-head"><div><h2>Дивиденды по акциям</h2><div class="section-desc">История дивидендных событий MOEX ISS: сумма на акцию, дата закрытия реестра и дата выплаты, если она указана источником</div></div><div class="period" id="dividend-cache-count">Загрузка…</div></div>
-          <div class="table-wrap"><table class="quote-table"><thead><tr><th>Компания / тикер</th><th>Дивиденд на акцию</th><th>Дата реестра</th><th>Дата выплаты</th><th>Статус в ISS</th><th>Обновлено</th></tr></thead><tbody id="dividend-cache-body"><tr><td class="table-empty" colspan="6">Загружаем дивидендные события…</td></tr></tbody></table></div>
-          <div class="data-caveat">Отсутствие записи в истории MOEX ISS не доказывает, что компания никогда не выплачивала дивиденды. Дата закрытия реестра не является датой фактического перечисления денег. Фактический статус выплаты показывается только тогда, когда он явно присутствует в источнике.</div>
+          <div class="section-head"><div><h2>Дивиденды по акциям</h2><div class="section-desc">История из официальных источников эмитентов: сумма на акцию, период, дата реестра и ссылка на первоисточник</div></div><div class="period" id="dividend-cache-count">Загрузка…</div></div>
+          <div class="table-wrap"><table class="quote-table"><thead><tr><th>Компания / тикер</th><th>Дивиденд на акцию</th><th>Дата реестра</th><th>Дата выплаты</th><th>Период / статус / источник</th><th>Обновлено</th></tr></thead><tbody id="dividend-cache-body"><tr><td class="table-empty" colspan="6">Загружаем дивидендные события…</td></tr></tbody></table></div>
+          <div class="data-caveat">Источники пока подключены для SBER, LKOH и YDEX. По GAZP и TATN сбор ещё не настроен — отсутствие строк не означает отсутствие дивидендов. Рекомендация совета директоров не равна утверждённому дивиденду; дата реестра не является датой фактического перечисления. Каждая запись содержит ссылку на источник.</div>
         </article>
 
         <div class="content-grid">
@@ -326,7 +326,7 @@
         </article>
       </section>
 
-      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.6 · котировки, дивиденды, портфель и активность из Cloudflare D1</span></footer>
+      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.7 · котировки, дивиденды, портфель и активность из Cloudflare D1</span></footer>
     </main>
   </div>
   <script>
@@ -532,25 +532,36 @@
     }
 
     function dividendStatusLabel(status) {
-      if (status === 'ok') return 'История загружена';
-      if (status === 'empty') return 'Нет записей в ISS';
+      if (status === 'ok') return 'Источник проверен';
+      if (status === 'empty') return 'Записи не найдены';
       if (status === 'error') return 'Ошибка обновления';
       return 'Ожидает синхронизации';
+    }
+
+    function dividendStageLabel(stage) {
+      const labels = {
+        recommended: 'Рекомендовано советом директоров',
+        approved: 'Утверждено / опубликовано в истории эмитента',
+        paid: 'Выплата подтверждена эмитентом',
+        rejected: 'Отклонено',
+        unknown: 'Статус не установлен'
+      };
+      return labels[String(stage || 'unknown').toLowerCase()] || 'Статус не установлен';
     }
 
     function renderDividendCache(data) {
       const events = Array.isArray(data?.events) ? data.events : [];
       const statuses = Array.isArray(data?.sync_statuses) ? data.sync_statuses : [];
       const count = events.length;
-      byId('dividend-cache-count').textContent = `${count} событий · ${statuses.length} бумаг`;
+      byId('dividend-cache-count').textContent = `${count} записей · ${statuses.length} тикера`;
       const host = byId('dividend-cache-body');
-      const rows = events.slice(0, 30).map((event) => `
+      const rows = events.slice(0, 50).map((event) => `
         <tr>
           <td><strong>${escapeHtml(event.company_name || event.ticker)}</strong><div class="table-muted">${escapeHtml(event.ticker)}</div></td>
           <td>${event.value_per_share == null ? '—' : `${formatNumber(event.value_per_share,2)} ${escapeHtml(event.currency || 'RUB')}`}</td>
           <td>${escapeHtml(formatDate(event.record_date))}</td>
           <td>${escapeHtml(formatDate(event.payment_date))}</td>
-          <td>${escapeHtml(event.event_status || event.event_type || 'Событие в ISS; статус не указан')}</td>
+          <td><strong>${escapeHtml(event.period_label || 'Период не указан')}</strong><div class="table-muted">${escapeHtml(dividendStageLabel(event.event_stage))} · ${escapeHtml(event.source || 'Источник не указан')}</div>${event.source_url ? `<div><a href="${escapeHtml(event.source_url)}" target="_blank" rel="noopener noreferrer">Первоисточник</a></div>` : ''}</td>
           <td>${escapeHtml(formatDate(event.fetched_at))}</td>
         </tr>`);
 
@@ -558,16 +569,16 @@
       for (const item of statuses) {
         if (tickersWithEvents.has(item.ticker)) continue;
         let note = 'Ожидает первой синхронизации';
-        if (item.status === 'empty') note = 'ISS не вернул записей; это не доказывает отсутствие выплат';
+        if (item.status === 'empty') note = 'Источник проверен, но записи не найдены; это не доказывает отсутствие выплат';
         if (item.status === 'error') note = `Ошибка: ${item.error_message || 'не удалось обновить историю'}`;
         rows.push(`
           <tr>
             <td><strong>${escapeHtml(item.ticker)}</strong></td>
-            <td colspan="4">${escapeHtml(note)}</td>
+            <td colspan="4">${escapeHtml(note)}<div class="table-muted">${escapeHtml(item.source || '')}</div></td>
             <td>${escapeHtml(formatDate(item.fetched_at))}</td>
           </tr>`);
       }
-      host.innerHTML = rows.length ? rows.join('') : emptyRow(6, 'Дивидендная история ещё не загружена.', 'Запустите ежедневную синхронизацию MOEX ISS.');
+      host.innerHTML = rows.length ? rows.join('') : emptyRow(6, 'Дивидендная история ещё не загружена.', 'Запустите синхронизацию официальных источников эмитентов.');
     }
 
     function renderDashboard(health, portfolio, trades, quotes, participants, dividends) {
@@ -727,28 +738,27 @@
     function renderDividends(result) {
       const events = Array.isArray(result?.events) ? result.events : [];
       const sync = result?.sync_status || null;
-      const inYear = events.filter((event) => String(event.record_date || '').startsWith(`${currentYear}-`));
-      byId('dividend-count').textContent = String(inYear.length);
+      byId('dividend-count').textContent = String(events.length);
       byId('dividend-count').className = 'quote-value';
-      byId('dividend-year-note').textContent = `Событий с датой закрытия реестра в ${currentYear} году`;
+      byId('dividend-year-note').textContent = 'Записей в истории из официальных источников';
       const state = byId('dividend-state');
       const host = byId('dividend-events');
       if (!events.length) {
         if (sync?.status === 'error') {
-          state.textContent = `Не удалось обновить дивидендную историю MOEX ISS: ${sync.error_message || 'ошибка запроса'}. Предыдущие сохранённые события, если они есть, не удаляются.`;
+          state.textContent = `Не удалось обновить источник дивидендов (${sync.source || 'эмитент'}): ${sync.error_message || 'ошибка запроса'}. Ранее сохранённые записи не удаляются.`;
         } else if (sync?.status === 'empty') {
-          state.textContent = `MOEX ISS успешно проверен ${sync.fetched_at ? `(${formatDate(sync.fetched_at)})` : ''}, но не вернул записей по ${result.ticker}. Это не доказывает, что дивидендов никогда не было.`;
+          state.textContent = `${sync.source || 'Официальный источник'} проверен ${sync.fetched_at ? `(${formatDate(sync.fetched_at)})` : ''}, но записи не найдены. Это не доказывает отсутствие дивидендов.`;
         } else {
-          state.textContent = 'История дивидендов для этой бумаги ещё не синхронизирована. Она загружается отдельным ежедневным заданием.';
+          state.textContent = 'Для этой бумаги официальный источник ещё не подключён к автоматической синхронизации.';
         }
         host.innerHTML = '';
         return;
       }
-      state.textContent = `Сохранено событий: ${events.length}. В ${currentYear} году по дате реестра: ${inYear.length}. Последняя синхронизация: ${sync?.fetched_at ? formatDate(sync.fetched_at) : 'неизвестна'}.`;
+      state.textContent = `Сохранено записей: ${events.length}. Источник: ${sync?.source || events[0]?.source || 'официальный сайт эмитента'}. Последняя синхронизация: ${sync?.fetched_at ? formatDate(sync.fetched_at) : 'неизвестна'}.`;
       host.innerHTML = events.slice(0, 8).map((event) => `
         <div class="dividend-event">
-          <span>${escapeHtml(formatDate(event.record_date))} · ${escapeHtml(event.ticker)}${event.payment_date ? ` · выплата: ${escapeHtml(formatDate(event.payment_date))}` : ''}</span>
-          <b>${event.value_per_share === null ? 'Сумма не указана' : `${formatNumber(event.value_per_share,2)} ${escapeHtml(event.currency || 'RUB')} / акцию`}${event.event_status ? ` · ${escapeHtml(event.event_status)}` : ''}</b>
+          <span>${escapeHtml(event.period_label || formatDate(event.record_date))} · ${escapeHtml(event.ticker)}${event.record_date ? ` · реестр: ${escapeHtml(formatDate(event.record_date))}` : ''}${event.payment_date ? ` · выплата: ${escapeHtml(formatDate(event.payment_date))}` : ''}${event.source_url ? ` · <a href="${escapeHtml(event.source_url)}" target="_blank" rel="noopener noreferrer">источник</a>` : ''}</span>
+          <b>${event.value_per_share === null ? 'Сумма не указана' : `${formatNumber(event.value_per_share,2)} ${escapeHtml(event.currency || 'RUB')} / акцию`} · ${escapeHtml(dividendStageLabel(event.event_stage))}</b>
         </div>`).join('');
     }
 

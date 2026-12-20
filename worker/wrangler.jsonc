@@ -1,1 +1,18 @@
-
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "moex-paper-portfolio-api",
+  "main": "index.js",
+  "compatibility_date": "2026-12-20",
+  "workers_dev": true,
+  "keep_vars": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "moex-paper-portfolio-db",
+      "database_id": "fce210ad-c728-4eb9-9127-3073c0462c63"
+    }
+  ],
+  "secrets": {
+    "required": ["MOEX_INGEST_TOKEN"]
+  }
+}

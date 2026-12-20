@@ -1,3 +1,4 @@
+// Cloudflare Workers Builds: deployment trigger.
 /**
  * MOEX Paper Portfolio API — Cloudflare Worker
  *

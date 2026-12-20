@@ -1,4 +1,4 @@
-name: Diagnose MOEX dividend endpoints v0.5
+name: Diagnose MOEX dividend aliases by ISIN v0.6
 
 on:
   workflow_dispatch:
@@ -7,6 +7,11 @@ on:
         description: "Comma-separated MOEX tickers to inspect"
         required: true
         default: "SBER,GAZP,LKOH,YDEX,TATN"
+      include_controls:
+        description: "Also test MAGN and MTSS as known endpoint examples"
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -14,7 +19,7 @@ permissions:
 jobs:
   diagnose-dividends:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -49,9 +54,10 @@ jobs:
           install_cert russian_trusted_sub_ca_2024.cer russian-trusted-sub-ca-2024.crt
           sudo update-ca-certificates
 
-      - name: Inspect MOEX dividend blocks and sample rows
+      - name: Find all MOEX security IDs for each ISIN and test dividend history
         env:
           TICKERS: ${{ inputs.tickers || 'SBER,GAZP,LKOH,YDEX,TATN' }}
+          INCLUDE_CONTROLS: ${{ inputs.include_controls }}
         shell: bash
         run: |
           set -euo pipefail
@@ -60,120 +66,161 @@ jobs:
 
           BASE = "https://iss.moex.com/iss"
           CTX = ssl.create_default_context()
+          USER_AGENT = "MOEX-Paper-Portfolio-dividend-alias-diagnostic/0.6"
 
-          def fetch(path, attempts=3):
+          def fetch(path, attempts=2):
               url = BASE + path
               req = urllib.request.Request(url, headers={
                   "Accept": "application/json",
-                  "User-Agent": "MOEX-Paper-Portfolio-dividend-diagnostic/0.5"
+                  "User-Agent": USER_AGENT
               })
               last = None
               for attempt in range(1, attempts + 1):
                   try:
-                      with urllib.request.urlopen(req, timeout=25, context=CTX) as r:
-                          return r.status, r.headers.get("Content-Type", ""), r.geturl(), r.read()
+                      with urllib.request.urlopen(req, timeout=22, context=CTX) as r:
+                          raw = r.read()
+                          return r.status, r.headers.get("Content-Type", ""), r.geturl(), raw
                   except urllib.error.HTTPError as e:
-                      last = e
+                      raw = e.read()
                       if e.code not in {429, 500, 502, 503, 504} or attempt == attempts:
-                          return e.code, e.headers.get("Content-Type", ""), e.geturl(), e.read()
+                          return e.code, e.headers.get("Content-Type", ""), e.geturl(), raw
+                      last = e
                   except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as e:
                       last = e
                       if attempt == attempts:
                           raise
-                  delay = attempt * 2
-                  print(f"  retry {attempt}/{attempts} in {delay}s: {type(last).__name__}: {last}")
+                  delay = attempt * 3
+                  print(f"    retry {attempt}/{attempts} in {delay}s: {type(last).__name__}: {last}")
                   time.sleep(delay)
               raise last or RuntimeError("request failed")
 
+          def parse_json(label, path):
+              try:
+                  status, ctype, final_url, raw = fetch(path)
+                  text = raw.decode("utf-8", "replace")
+                  print(f"  {label}: HTTP={status}; content_type={ctype}; bytes={len(raw)}")
+                  if status != 200:
+                      print(f"    HTTP error body={text[:250]!r}")
+                      return None
+                  try:
+                      return json.loads(text)
+                  except Exception as exc:
+                      print(f"    JSON parse failed: {type(exc).__name__}: {exc}; body={text[:250]!r}")
+                      return None
+              except Exception as exc:
+                  print(f"  {label}: REQUEST ERROR {type(exc).__name__}: {exc}")
+                  return None
+
           def rows_from_block(block):
-              """Normalize compact and extended ISS block representations."""
               if isinstance(block, dict):
                   cols = block.get("columns") or []
                   data = block.get("data") or []
-                  if cols and data and isinstance(data[0], (list, tuple)):
-                      return [dict(zip(cols, row)) for row in data]
+                  if cols and data:
+                      return [dict(zip(cols, row)) for row in data if isinstance(row, (list, tuple))]
                   if data and isinstance(data[0], dict):
                       return data
-                  return []
               if isinstance(block, list):
-                  # Extended format: [metadata wrapper, [row objects]].
                   if len(block) == 2 and isinstance(block[0], dict) and "metadata" in block[0]:
                       return block[1] if isinstance(block[1], list) else []
-                  # Some extended responses omit metadata: [ [row objects] ].
                   if len(block) == 1 and isinstance(block[0], list):
                       return block[0]
-                  # Also accept a direct list of row objects.
                   if block and all(isinstance(item, dict) for item in block):
                       return block
               return []
 
-          def extract_blocks(payload):
-              """Return {block_name: rows} from ISS compact or extended JSON."""
-              result = {}
+          def get_block(payload, name):
               if isinstance(payload, dict):
-                  candidates = payload.items()
-              elif isinstance(payload, list):
-                  # Extended ISS form is commonly [charsetinfo, {block: ...}].
-                  candidates = []
+                  return payload.get(name)
+              if isinstance(payload, list):
                   for item in payload:
-                      if isinstance(item, dict):
-                          candidates.extend(item.items())
-              else:
-                  candidates = []
-              for name, value in candidates:
-                  if str(name).lower() in {"charsetinfo", "metadata"}:
+                      if isinstance(item, dict) and name in item:
+                          return item[name]
+              return None
+
+          def get_description_value(payload, field_name):
+              rows = rows_from_block(get_block(payload, "description"))
+              for row in rows:
+                  if str(row.get("name", "")).upper() == field_name.upper():
+                      return row.get("value")
+              return None
+
+          def get_security_candidates(isin, original_ticker):
+              q = urllib.parse.quote(isin, safe="")
+              payload = parse_json(f"search securities by ISIN {isin}", f"/securities.json?q={q}&iss.meta=off")
+              block = get_block(payload, "securities") if payload is not None else None
+              rows = rows_from_block(block)
+              candidates = [original_ticker]
+              matched_rows = []
+              for row in rows:
+                  row_isin = str(row.get("ISIN") or "").upper()
+                  secid = str(row.get("SECID") or "").strip().upper()
+                  if not secid:
                       continue
-                  normalized = rows_from_block(value)
-                  if normalized or str(name).lower() == "dividends":
-                      result[str(name)] = normalized
-              return result
+                  if row_isin and row_isin != isin.upper():
+                      continue
+                  if secid not in candidates:
+                      candidates.append(secid)
+                  matched_rows.append(row)
+              print(f"  ISIN search rows={len(rows)}; exact/usable candidates={len(candidates)}")
+              for row in matched_rows[:20]:
+                  print("    CANDIDATE " + json.dumps({
+                      k: row.get(k) for k in ("SECID", "SHORTNAME", "NAME", "ISIN", "TYPE", "GROUP") if k in row
+                  }, ensure_ascii=False, default=str))
+              return candidates
 
-          def inspect(label, path):
-              try:
-                  status, ctype, final_url, raw = fetch(path)
-                  text = raw.decode("utf-8", "replace")
-                  print(f"{label}: HTTP={status}; content_type={ctype}; bytes={len(raw)}; final_url={final_url}")
-                  if not raw.strip():
-                      print("  EMPTY BODY")
-                      return
-                  try:
-                      payload = json.loads(text)
-                  except Exception as exc:
-                      print(f"  JSON parse failed: {type(exc).__name__}: {exc}; body_preview={text[:350]!r}")
-                      return
-                  print(f"  payload_type={type(payload).__name__}")
-                  if isinstance(payload, list):
-                      print(f"  top_level_list_items={len(payload)}")
-                      for idx, item in enumerate(payload):
-                          if isinstance(item, dict):
-                              print(f"  list_item[{idx}]_keys={list(item.keys())[:20]}")
-                  elif isinstance(payload, dict):
-                      print(f"  top_level_keys={list(payload.keys())}")
-                  blocks = extract_blocks(payload)
-                  print(f"  parsed_blocks={list(blocks.keys())}")
-                  for name, data in blocks.items():
-                      print(f"  block={name}; rows={len(data)}")
-                      if name.lower() == "dividends":
-                          print("  DIVIDEND_ROWS=" + json.dumps(data[:10], ensure_ascii=False, default=str)[:7000])
-                  if "dividends" not in {k.lower() for k in blocks}:
-                      print("  RESULT: no dividends block found in parsed response")
-              except Exception as exc:
-                  print(f"{label}: REQUEST ERROR {type(exc).__name__}: {exc}")
+          def inspect_dividend_endpoint(secid):
+              encoded = urllib.parse.quote(secid, safe="")
+              payload = parse_json(f"dividends for {secid}", f"/securities/{encoded}/dividends.json?iss.meta=off")
+              if payload is None:
+                  return
+              block = get_block(payload, "dividends")
+              if block is None:
+                  keys = list(payload.keys()) if isinstance(payload, dict) else [
+                      list(x.keys()) for x in payload if isinstance(x, dict)
+                  ] if isinstance(payload, list) else []
+                  print(f"    RESULT: no dividends block; response keys={keys}")
+                  return
+              rows = rows_from_block(block)
+              print(f"    RESULT: dividends block found; rows={len(rows)}")
+              if rows:
+                  print("    SAMPLE_ROWS=" + json.dumps(rows[:12], ensure_ascii=False, default=str)[:8000])
 
-          tickers=[]
+          tickers = []
           for item in os.environ.get("TICKERS", "SBER,GAZP,LKOH,YDEX,TATN").split(","):
-              ticker=item.strip().upper()
+              ticker = item.strip().upper()
               if ticker and ticker not in tickers:
                   tickers.append(ticker)
           if not tickers:
               raise SystemExit("No tickers supplied")
 
-          # The documented CCI path currently responds with an HTML page in the
-          # user's previous run, so focus this diagnostic on the per-security ISS route.
           for ticker in tickers:
-              print(f"\n=== {ticker} ===")
-              enc = urllib.parse.quote(ticker, safe="")
-              inspect(f"{ticker} compact", f"/securities/{enc}/dividends.json?iss.meta=off")
-              inspect(f"{ticker} extended", f"/securities/{enc}/dividends.json?iss.json=extended")
-              inspect(f"{ticker} extended metadata-off", f"/securities/{enc}/dividends.json?iss.json=extended&iss.meta=off")
+              print(f"\n=== TARGET {ticker} ===")
+              encoded = urllib.parse.quote(ticker, safe="")
+              payload = parse_json(f"security description {ticker}", f"/securities/{encoded}.json?iss.meta=off")
+              isin = get_description_value(payload, "ISIN") if payload is not None else None
+              if not isin:
+                  known = {
+                      "SBER": "RU0009029540",
+                      "GAZP": "RU0007661625",
+                      "LKOH": "RU0009024277",
+                      "YDEX": "RU000A107T19",
+                      "TATN": "RU0009033591",
+                  }
+                  isin = known.get(ticker)
+                  if isin:
+                      print(f"  ISIN from fallback mapping: {isin}")
+              if not isin:
+                  print("  STOP: could not determine ISIN; cannot safely search aliases")
+                  inspect_dividend_endpoint(ticker)
+                  continue
+              print(f"  RESOLVED ISIN={isin}")
+              candidates = get_security_candidates(isin, ticker)
+              for secid in candidates[:20]:
+                  print(f"  -- candidate SECID={secid}")
+                  inspect_dividend_endpoint(secid)
+
+          if os.environ.get("INCLUDE_CONTROLS", "true").lower() == "true":
+              print("\n=== CONTROL TICKERS (endpoint examples) ===")
+              for secid in ("MAGN", "MTSS"):
+                  inspect_dividend_endpoint(secid)
           PY

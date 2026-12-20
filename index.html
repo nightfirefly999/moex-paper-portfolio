@@ -114,6 +114,51 @@
       .donut { width:88px; height:88px; border-width:9px; }
     }
     @media (max-width:390px) { .metrics { grid-template-columns:1fr 1fr; } .metric-value { font-size:20px; } .eyebrow { font-size:9px; } }
+    .status { white-space: normal; }
+    .status .dot.live { background:#9de56b; box-shadow:0 0 0 4px rgba(157,229,107,.10); }
+    .status .dot.error { background:#f17979; box-shadow:0 0 0 4px rgba(241,121,121,.10); }
+    .market-panel { padding:20px; margin-bottom:18px; }
+    .search-row { display:flex; gap:9px; margin:16px 0 10px; }
+    .search-row input { flex:1; min-width:0; color:var(--text); background:#0b1425; border:1px solid var(--line); border-radius:10px; padding:12px 13px; outline:none; }
+    .search-row input:focus { border-color:rgba(157,229,107,.55); box-shadow:0 0 0 3px rgba(157,229,107,.08); }
+    .action-btn { border:1px solid rgba(157,229,107,.22); background:var(--accent); color:#102015; border-radius:10px; padding:0 16px; font-size:11px; font-weight:750; cursor:pointer; }
+    .action-btn:disabled { opacity:.55; cursor:wait; }
+    .secondary-btn { border:1px solid var(--line); background:rgba(255,255,255,.035); color:var(--text); border-radius:10px; padding:0 13px; font-size:11px; cursor:pointer; }
+    .quick-tickers { display:flex; flex-wrap:wrap; gap:7px; margin:10px 0 13px; }
+    .quick-tickers button { border:1px solid var(--line); background:rgba(255,255,255,.025); color:var(--muted); border-radius:999px; padding:6px 10px; font-size:10px; cursor:pointer; }
+    .quick-tickers button:hover,.secondary-btn:hover { border-color:rgba(157,229,107,.35); color:var(--accent-2); }
+    .search-results { display:grid; gap:6px; margin:8px 0 14px; }
+    .search-result { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; padding:11px 12px; color:var(--text); background:rgba(255,255,255,.025); border:1px solid var(--line); border-radius:10px; text-align:left; cursor:pointer; }
+    .search-result:hover { border-color:rgba(157,229,107,.38); background:rgba(157,229,107,.05); }
+    .search-result small { display:block; color:var(--muted); margin-top:3px; }
+    .search-result b { color:var(--accent-2); font-size:11px; }
+    .market-detail { border-top:1px solid var(--line); padding-top:17px; margin-top:14px; }
+    .instrument-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:14px; }
+    .instrument-name { font-size:17px; font-weight:750; letter-spacing:-.025em; }
+    .instrument-meta { color:var(--muted); font-size:10px; margin-top:5px; }
+    .instrument-badge { border:1px solid rgba(157,229,107,.2); color:var(--accent-2); border-radius:999px; padding:6px 9px; font-size:9px; white-space:nowrap; }
+    .quote-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+    .quote-tile { background:rgba(255,255,255,.025); border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; }
+    .quote-label { color:var(--muted); font-size:10px; }
+    .quote-value { color:var(--text); font-size:clamp(18px,2.2vw,24px); font-weight:760; letter-spacing:-.04em; font-variant-numeric:tabular-nums; margin-top:9px; overflow-wrap:anywhere; }
+    .quote-sub { color:var(--muted-2); font-size:9px; line-height:1.45; margin-top:6px; }
+    .positive { color:#9de56b !important; }
+    .negative { color:#f18a8a !important; }
+    .market-lower { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(250px,.8fr); gap:12px; margin-top:12px; }
+    .market-subpanel { border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; background:rgba(255,255,255,.018); }
+    .market-subpanel h3 { margin:0; font-size:11px; }
+    .market-subpanel .section-desc { margin-bottom:10px; }
+    .price-chart { width:100%; height:174px; display:block; overflow:visible; }
+    .chart-caption { display:flex; justify-content:space-between; gap:8px; color:var(--muted-2); font-size:9px; margin-top:4px; }
+    .dividend-state { color:var(--text); font-size:11px; line-height:1.5; margin:10px 0; }
+    .dividend-events { display:grid; gap:7px; }
+    .dividend-event { display:flex; justify-content:space-between; gap:10px; border-top:1px solid rgba(167,187,221,.08); padding-top:8px; font-size:10px; color:var(--muted); }
+    .dividend-event b { color:var(--text); font-weight:650; text-align:right; }
+    .data-caveat { color:var(--muted-2); font-size:9px; line-height:1.5; margin-top:10px; }
+    .inline-message { color:var(--muted); font-size:10px; margin:8px 0; }
+    .inline-message.error { color:#f18a8a; }
+    @media (max-width:850px) { .market-lower { grid-template-columns:1fr; } }
+    @media (max-width:620px) { .search-row { flex-wrap:wrap; } .search-row input { flex-basis:100%; } .search-row button { min-height:38px; flex:1; } .quote-grid { grid-template-columns:1fr 1fr; } .quote-grid .quote-tile:first-child { grid-column:1 / -1; } .market-panel { padding:15px; } .instrument-heading { flex-direction:column; } }
   </style>
 </head>
 <body>
@@ -143,7 +188,7 @@
           <div class="subtitle">Единая виртуальная инвестиционная модель на акциях Московской биржи</div>
         </div>
         <div class="top-actions">
-          <div class="status"><span class="dot"></span> Демонстрация · данные не подключены</div>
+          <div class="status"><span class="dot" id="api-status-dot"></span><span id="api-status-text">Подключение к MOEX ISS…</span></div>
           <div class="date" id="today"></div>
         </div>
       </header>
@@ -151,8 +196,54 @@
       <section class="view active" id="overview">
         <div class="notice">
           <div class="notice-icon">ⓘ</div>
-          <div><strong>Это первая версия интерфейса</strong><p>Сейчас показан пустой учебный портфель. Котировки MOEX, база сделок и Telegram-бот ещё не подключены. Поэтому на этой странице нет текущих рыночных цен и результатов торговли.</p></div>
+          <div><strong>Учебная модель · без реальных денежных операций</strong><p>Котировки и дневная история загружаются напрямую из MOEX ISS. Общий журнал виртуальных сделок, Telegram-бот и единая база портфеля будут подключены на следующих этапах.</p></div>
         </div>
+
+
+        <article class="card market-panel">
+          <div class="section-head">
+            <div><h2>Поиск акций Московской биржи</h2><div class="section-desc">Введите название компании или тикер. Источник котировок — MOEX ISS.</div></div>
+            <div class="period" id="market-data-label">Загрузка SBER…</div>
+          </div>
+          <div class="search-row">
+            <input id="instrument-query" type="search" autocomplete="off" placeholder="Например, Сбербанк или SBER" aria-label="Название компании или тикер" />
+            <button class="action-btn" id="search-instrument" type="button">Найти акцию</button>
+            <button class="secondary-btn" id="refresh-instrument" type="button">Обновить</button>
+          </div>
+          <div class="quick-tickers" aria-label="Популярные инструменты">
+            <button type="button" data-ticker="SBER">Сбербанк · SBER</button>
+            <button type="button" data-ticker="GAZP">Газпром · GAZP</button>
+            <button type="button" data-ticker="LKOH">ЛУКОЙЛ · LKOH</button>
+            <button type="button" data-ticker="YDEX">Яндекс · YDEX</button>
+            <button type="button" data-ticker="TATN">Татнефть · TATN</button>
+          </div>
+          <div id="search-message" class="inline-message" role="status">Загружаем данные по SBER из MOEX ISS…</div>
+          <div id="search-results" class="search-results" hidden></div>
+          <div class="market-detail" id="market-detail" aria-live="polite">
+            <div class="instrument-heading">
+              <div><div class="instrument-name" id="instrument-name">Загрузка инструмента…</div><div class="instrument-meta" id="instrument-meta">Получаем котировку и историю торгов</div></div>
+              <div class="instrument-badge" id="instrument-board">MOEX · TQBR</div>
+            </div>
+            <div class="quote-grid">
+              <div class="quote-tile"><div class="quote-label">Последняя доступная цена</div><div class="quote-value" id="quote-price">—</div><div class="quote-sub" id="quote-time">Ожидаем ответ MOEX ISS</div></div>
+              <div class="quote-tile"><div class="quote-label">Изменение с начала года</div><div class="quote-value" id="ytd-value">—</div><div class="quote-sub" id="ytd-note">Сравнение с последней ценой закрытия прошлого года</div></div>
+              <div class="quote-tile"><div class="quote-label">Дивидендные события</div><div class="quote-value" id="dividend-count">—</div><div class="quote-sub" id="dividend-year-note">Записи в истории MOEX ISS</div></div>
+            </div>
+            <div class="market-lower">
+              <section class="market-subpanel">
+                <h3>История цены</h3><div class="section-desc">Дневные закрытия по данным MOEX ISS</div>
+                <svg class="price-chart" id="price-chart" viewBox="0 0 640 190" role="img" aria-label="График исторических цен" preserveAspectRatio="none"><text x="320" y="96" text-anchor="middle" fill="#91a1bd" font-size="12">График появится после загрузки свечей</text></svg>
+                <div class="chart-caption"><span id="chart-from">—</span><span id="chart-to">—</span></div>
+              </section>
+              <section class="market-subpanel">
+                <h3>История дивидендов</h3><div class="section-desc">Данные корпоративных событий MOEX ISS</div>
+                <div id="dividend-state" class="dividend-state">Загружаем историю дивидендов…</div>
+                <div id="dividend-events" class="dividend-events"></div>
+                <div class="data-caveat">Дата закрытия реестра — не дата фактического перечисления денег. Запись в ISS подтверждает наличие события в истории биржи, но сама по себе не доказывает дату выплаты. Исторические записи по старым тикерам могут быть неполными.</div>
+              </section>
+            </div>
+          </div>
+        </article>
 
         <div class="metrics">
           <article class="card metric"><div class="metric-head"><span>Стоимость портфеля</span><span class="metric-icon">◈</span></div><div class="metric-value">1 000 000 ₽</div><div class="metric-foot">Предварительный стартовый капитал</div></article>
@@ -187,7 +278,7 @@
         <article class="card placeholder-panel"><div class="big-icon">⇄</div><strong>Единый журнал сделок</strong><p>Здесь будут храниться все подтверждённые виртуальные покупки и продажи с датой, участником, тикером, количеством и ценой исполнения. Исправления и отмены будут отдельно фиксироваться в истории.</p></article>
       </section>
 
-      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.1 · MOEX ISS не подключён</span></footer>
+      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.2 · MOEX ISS подключён для чтения</span></footer>
     </main>
   </div>
   <script>
@@ -204,5 +295,315 @@
       });
     });
   </script>
+
+  <script>
+    // MOEX ISS: чтение публичных данных. Сделки и общий портфель появятся после подключения общей базы.
+    const MOEX_BASE = 'https://iss.moex.com/iss';
+    const currentYear = new Date().getFullYear();
+    let selectedTicker = 'SBER';
+    let selectedSecurity = null;
+    let lastLoadedData = null;
+
+    const byId = (id) => document.getElementById(id);
+    const lower = (value) => String(value ?? '').toLowerCase();
+    const tableRows = (block) => {
+      if (!block || !Array.isArray(block.columns) || !Array.isArray(block.data)) return [];
+      return block.data.map((values) => Object.fromEntries(block.columns.map((column, i) => [lower(column), values[i] ?? null])));
+    };
+    const valueOf = (row, ...keys) => {
+      for (const key of keys) {
+        const value = row?.[lower(key)];
+        if (value !== null && value !== undefined && value !== '') return value;
+      }
+      return null;
+    };
+    const numberOrNull = (value) => {
+      if (value === null || value === undefined || value === '') return null;
+      const n = Number(String(value).replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    };
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const formatRub = (value) => value === null ? 'Нет данных' : new Intl.NumberFormat('ru-RU', {style:'currency',currency:'RUB',minimumFractionDigits:2,maximumFractionDigits:4}).format(value);
+    const formatNumber = (value, digits=2) => new Intl.NumberFormat('ru-RU', {minimumFractionDigits:digits,maximumFractionDigits:digits}).format(value);
+    const formatDate = (value) => {
+      if (!value) return 'дата не указана';
+      const raw = String(value).replace(' ', 'T');
+      const date = new Date(raw.length === 10 ? `${raw}T00:00:00` : raw);
+      return Number.isNaN(date.getTime()) ? String(value) : new Intl.DateTimeFormat('ru-RU', {dateStyle:'medium', ...(raw.length > 10 ? {timeStyle:'short'} : {})}).format(date);
+    };
+    const isoDate = (date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+    const setApiStatus = (state, label) => {
+      byId('api-status-text').textContent = label;
+      byId('api-status-dot').className = `dot ${state}`;
+    };
+    async function fetchJson(url) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      try {
+        const response = await fetch(url, {headers:{Accept:'application/json'}, signal:controller.signal, cache:'no-store'});
+        if (!response.ok) throw new Error(`MOEX ISS: HTTP ${response.status}`);
+        return await response.json();
+      } catch (error) {
+        if (error.name === 'AbortError') throw new Error('MOEX ISS не ответил за 15 секунд. Повторите попытку.');
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    function setSearchMessage(message, isError=false) {
+      const node = byId('search-message');
+      node.textContent = message;
+      node.classList.toggle('error', isError);
+    }
+
+    function renderSearchResults(items) {
+      const host = byId('search-results');
+      if (!items.length) {
+        host.hidden = false;
+        host.innerHTML = '<div class="inline-message">Подходящие акции не найдены. Проверьте название или тикер.</div>';
+        return;
+      }
+      host.hidden = false;
+      host.innerHTML = items.map((item) => {
+        const ticker = String(valueOf(item,'secid') || '');
+        const title = valueOf(item,'shortname','name','secname') || ticker;
+        const isin = valueOf(item,'isin') || '';
+        const board = valueOf(item,'primary_boardid','marketprice_board','boardid') || 'акции MOEX';
+        return `<button type="button" class="search-result" data-select-ticker="${escapeHtml(ticker)}" data-select-name="${escapeHtml(title)}" data-select-isin="${escapeHtml(isin)}"><span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(ticker)} · ${escapeHtml(board)}</small></span><b>Выбрать →</b></button>`;
+      }).join('');
+    }
+
+    async function searchInstrument(query) {
+      const q = query.trim();
+      if (q.length < 2) { setSearchMessage('Введите не менее двух символов.', true); return; }
+      setSearchMessage('Ищем инструменты в справочнике MOEX ISS…');
+      byId('search-instrument').disabled = true;
+      try {
+        const url = `${MOEX_BASE}/securities.json?q=${encodeURIComponent(q)}&iss.meta=off&limit=50`;
+        const json = await fetchJson(url);
+        const all = tableRows(json.securities);
+        const shares = all.filter((row) => {
+          const group = lower(valueOf(row,'group'));
+          const type = lower(valueOf(row,'type'));
+          return group.includes('stock_shares') || type.includes('share');
+        });
+        const active = shares.filter((row) => {
+          const trading = numberOrNull(valueOf(row,'is_trading'));
+          const board = String(valueOf(row,'primary_boardid','marketprice_board') || '').toUpperCase();
+          return trading === 1 || board === 'TQBR' || trading === null;
+        });
+        const source = active.length ? active : shares;
+        const seen = new Set();
+        const unique = source.filter((row) => {
+          const ticker = String(valueOf(row,'secid') || '').toUpperCase();
+          if (!ticker || seen.has(ticker)) return false;
+          seen.add(ticker); return true;
+        }).sort((a,b) => {
+          const aBoard = String(valueOf(a,'primary_boardid','marketprice_board') || '').toUpperCase() === 'TQBR' ? 0 : 1;
+          const bBoard = String(valueOf(b,'primary_boardid','marketprice_board') || '').toUpperCase() === 'TQBR' ? 0 : 1;
+          return aBoard - bBoard;
+        }).slice(0,10);
+        renderSearchResults(unique);
+        setSearchMessage(`Поиск завершён. Найдено подходящих инструментов: ${unique.length}. Выберите нужную бумагу.`);
+      } catch (error) {
+        byId('search-results').hidden = true;
+        setSearchMessage(`Не удалось выполнить поиск: ${error.message}`, true);
+      } finally {
+        byId('search-instrument').disabled = false;
+      }
+    }
+
+    async function getCandles(ticker) {
+      const today = new Date();
+      const from = `${currentYear-1}-12-01`;
+      const till = isoDate(today);
+      const all = [];
+      const pageSize = 100;
+      for (let page=0; page<12; page++) {
+        const start = page * pageSize;
+        const url = `${MOEX_BASE}/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(ticker)}/candles.json?from=${from}&till=${till}&interval=24&start=${start}&limit=${pageSize}&iss.meta=off`;
+        const json = await fetchJson(url);
+        const chunk = tableRows(json.candles);
+        all.push(...chunk);
+        if (chunk.length < pageSize) break;
+      }
+      const deduped = new Map();
+      all.forEach((row) => {
+        const date = String(valueOf(row,'begin','end') || '').slice(0,10);
+        const close = numberOrNull(valueOf(row,'close'));
+        if (date && close !== null) deduped.set(date,{date,close,open:numberOrNull(valueOf(row,'open')),high:numberOrNull(valueOf(row,'high')),low:numberOrNull(valueOf(row,'low'))});
+      });
+      return [...deduped.values()].sort((a,b) => a.date.localeCompare(b.date));
+    }
+
+    function renderChart(candles) {
+      const svg = byId('price-chart');
+      const recent = candles.slice(-50);
+      if (recent.length < 2) {
+        svg.innerHTML = '<text x="320" y="96" text-anchor="middle" fill="#91a1bd" font-size="12">Недостаточно дневных свечей для графика</text>';
+        byId('chart-from').textContent = '—'; byId('chart-to').textContent = '—';
+        return;
+      }
+      const values = recent.map(x=>x.close);
+      let min = Math.min(...values), max = Math.max(...values);
+      if (min === max) { min *= .99; max *= 1.01; }
+      const padX=12, padY=14, width=640, height=190;
+      const x = (i) => padX + (i/(recent.length-1))*(width-2*padX);
+      const y = (v) => height-padY-((v-min)/(max-min))*(height-2*padY);
+      const points = recent.map((item,i)=>`${x(i).toFixed(1)},${y(item.close).toFixed(1)}`).join(' ');
+      const area = `${padX},${height-padY} ${points} ${width-padX},${height-padY}`;
+      const last = recent[recent.length-1];
+      svg.innerHTML = `<line x1="${padX}" y1="${height-padY}" x2="${width-padX}" y2="${height-padY}" stroke="rgba(145,161,189,.22)" stroke-width="1"/><polygon points="${area}" fill="rgba(157,229,107,.09)"/><polyline points="${points}" fill="none" stroke="#9de56b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${x(recent.length-1)}" cy="${y(last.close)}" r="4" fill="#c3f49e" stroke="#0b1020" stroke-width="2"/><text x="${padX}" y="11" fill="#91a1bd" font-size="10">${formatNumber(max,2)}</text><text x="${padX}" y="${height-1}" fill="#91a1bd" font-size="10">${formatNumber(min,2)}</text>`;
+      byId('chart-from').textContent = formatDate(recent[0].date);
+      byId('chart-to').textContent = formatDate(last.date);
+    }
+
+    async function getDividendHistory(ticker, isin) {
+      let tickers = [ticker];
+      if (isin) {
+        try {
+          const matchJson = await fetchJson(`${MOEX_BASE}/securities.json?q=${encodeURIComponent(isin)}&iss.meta=off&limit=50`);
+          const matching = tableRows(matchJson.securities).filter((row) => String(valueOf(row,'isin') || '').toUpperCase() === isin.toUpperCase());
+          const candidates = matching.filter((row) => {
+            const group = lower(valueOf(row,'group'));
+            const type = lower(valueOf(row,'type'));
+            return group.includes('stock_shares') || type.includes('share');
+          }).map((row) => String(valueOf(row,'secid') || '').toUpperCase()).filter(Boolean);
+          tickers = [...new Set([ticker.toUpperCase(), ...candidates])].slice(0,8);
+        } catch (_) {
+          // Если поиск исторических идентификаторов недоступен, используем текущий тикер.
+        }
+      }
+      const results = await Promise.allSettled(tickers.map(async (id) => {
+        const json = await fetchJson(`${MOEX_BASE}/securities/${encodeURIComponent(id)}/dividends.json?iss.meta=off`);
+        return tableRows(json.dividends).map((row) => ({
+          ticker:String(valueOf(row,'secid') || id),
+          isin:valueOf(row,'isin') || isin || '',
+          date:String(valueOf(row,'registryclosedate','registry_close_date','recorddate') || '').slice(0,10),
+          value:numberOrNull(valueOf(row,'value','dividend')),
+          currency:String(valueOf(row,'currencyid','currency') || 'RUB')
+        })).filter(row => row.date);
+      }));
+      const events = [];
+      results.forEach((result) => { if (result.status === 'fulfilled') events.push(...result.value); });
+      const unique = new Map();
+      events.forEach((event) => unique.set(`${event.date}|${event.value}|${event.currency}`,event));
+      return {events:[...unique.values()].sort((a,b)=>b.date.localeCompare(a.date)), attempted:tickers.length, failed:results.filter(x=>x.status==='rejected').length};
+    }
+
+    function renderDividends(result) {
+      const events = result.events;
+      const inYear = events.filter((event) => event.date.startsWith(`${currentYear}-`));
+      byId('dividend-count').textContent = String(inYear.length);
+      byId('dividend-count').className = 'quote-value';
+      byId('dividend-year-note').textContent = `Событий с датой закрытия реестра в ${currentYear} году`;
+      const state = byId('dividend-state');
+      const host = byId('dividend-events');
+      if (!events.length) {
+        state.textContent = result.failed === result.attempted
+          ? 'Не удалось получить историю дивидендов из MOEX ISS.'
+          : 'MOEX ISS не вернул записи по проверенным идентификаторам этой бумаги. Это не доказывает, что дивидендов никогда не было.';
+        host.innerHTML = '';
+        return;
+      }
+      state.textContent = `Найдено записей в истории MOEX ISS: ${events.length}. В ${currentYear} году: ${inYear.length}. Проверено идентификаторов бумаги: ${result.attempted}.`;
+      host.innerHTML = events.slice(0,5).map((event) => `<div class="dividend-event"><span>${escapeHtml(formatDate(event.date))} · ${escapeHtml(event.ticker)}</span><b>${event.value === null ? 'Сумма не указана' : `${formatNumber(event.value,2)} ${escapeHtml(event.currency)} / акцию`}</b></div>`).join('');
+    }
+
+    async function loadInstrument(ticker, displayName='') {
+      const normalized = String(ticker || '').trim().toUpperCase();
+      if (!/^[A-Z0-9._-]{1,24}$/.test(normalized)) {
+        setSearchMessage('Некорректный тикер. Выберите бумагу из результатов поиска.', true); return;
+      }
+      selectedTicker = normalized;
+      byId('search-results').hidden = true;
+      byId('instrument-name').textContent = displayName || normalized;
+      byId('instrument-meta').textContent = `Загрузка справки и котировки для ${normalized}…`;
+      byId('quote-price').textContent = 'Загрузка…';
+      byId('ytd-value').textContent = 'Загрузка…';
+      byId('dividend-count').textContent = '…';
+      byId('dividend-state').textContent = 'Загружаем историю дивидендов…';
+      byId('dividend-events').innerHTML = '';
+      byId('market-data-label').textContent = 'Загрузка…';
+      setSearchMessage(`Получаем рыночные данные по ${normalized}…`);
+      try {
+        const quoteUrl = `${MOEX_BASE}/engines/stock/markets/shares/boards/TQBR/securities/${encodeURIComponent(normalized)}.json?iss.meta=off&iss.only=securities,marketdata`;
+        const quoteJson = await fetchJson(quoteUrl);
+        const securities = tableRows(quoteJson.securities);
+        const marketRows = tableRows(quoteJson.marketdata);
+        const security = securities.find(row => String(valueOf(row,'secid') || '').toUpperCase() === normalized) || securities[0] || {};
+        const market = marketRows.find(row => String(valueOf(row,'secid') || '').toUpperCase() === normalized) || marketRows[0] || {};
+        const name = displayName || valueOf(security,'shortname','secname','name') || normalized;
+        const board = valueOf(market,'boardid') || valueOf(security,'boardid') || 'TQBR';
+        const last = numberOrNull(valueOf(market,'last'));
+        const marketPrice = numberOrNull(valueOf(market,'marketprice','lcurrentprice'));
+        const candlesPromise = getCandles(normalized);
+        const isin = String(valueOf(security,'isin') || '').trim();
+        const dividendsPromise = getDividendHistory(normalized, isin);
+        const [candlesResult, dividendsResult] = await Promise.allSettled([candlesPromise, dividendsPromise]);
+        const candles = candlesResult.status === 'fulfilled' ? candlesResult.value : [];
+        const dividends = dividendsResult.status === 'fulfilled' ? dividendsResult.value : {events:[],attempted:1,failed:1};
+
+        const fallbackClose = candles.length ? candles[candles.length-1].close : null;
+        const price = last ?? marketPrice ?? fallbackClose;
+        const priceSource = last !== null ? 'LAST — последняя сделка в ответе MOEX' : marketPrice !== null ? 'MARKETPRICE — расчётная рыночная цена MOEX' : fallbackClose !== null ? 'Последнее дневное закрытие; текущая LAST недоступна' : 'В ответе MOEX нет доступной цены';
+        byId('instrument-name').textContent = name;
+        byId('instrument-meta').textContent = `Тикер ${normalized}${isin ? ` · ISIN ${isin}` : ''} · источник MOEX ISS`;
+        byId('instrument-board').textContent = `Режим ${board}`;
+        byId('quote-price').textContent = formatRub(price);
+        const updateTime = valueOf(market,'updatetime','lastupdatetime','lasttradetime','tradetime','time');
+        byId('quote-time').textContent = `${priceSource}${updateTime ? ` · время обновления: ${formatDate(updateTime)}` : ''}`;
+
+        const yearStart = `${currentYear}-01-01`;
+        const baseline = [...candles].filter(row => row.date < yearStart).at(-1);
+        const thisYear = candles.filter(row => row.date >= yearStart);
+        const latestYearCandle = thisYear.at(-1);
+        const referencePrice = price ?? latestYearCandle?.close ?? null;
+        if (baseline && baseline.close > 0 && referencePrice !== null) {
+          const ytd = (referencePrice / baseline.close - 1) * 100;
+          byId('ytd-value').textContent = `${ytd >= 0 ? '+' : ''}${formatNumber(ytd)}%`;
+          byId('ytd-value').className = `quote-value ${ytd >= 0 ? 'positive' : 'negative'}`;
+          byId('ytd-note').textContent = `От закрытия ${formatDate(baseline.date)} (${formatNumber(baseline.close,2)} ₽)`;
+        } else {
+          byId('ytd-value').textContent = 'Нет данных';
+          byId('ytd-value').className = 'quote-value';
+          byId('ytd-note').textContent = 'Не удалось получить цену закрытия на конец предыдущего года и текущую цену.';
+        }
+        renderChart(candles);
+        if (dividendsResult.status === 'fulfilled') renderDividends(dividends);
+        else {
+          byId('dividend-count').textContent = '—';
+          byId('dividend-year-note').textContent = 'История не загружена';
+          byId('dividend-state').textContent = `Не удалось получить историю дивидендов: ${dividendsResult.reason?.message || 'ошибка запроса'}`;
+        }
+        const candlesLast = candles.at(-1)?.date;
+        byId('market-data-label').textContent = `MOEX ISS · ${candles.length} свечей`;
+        setSearchMessage(`Данные по ${normalized} загружены. Последняя доступная дневная свеча: ${candlesLast ? formatDate(candlesLast) : 'не получена'}.`);
+        setApiStatus('live','MOEX ISS · данные загружены');
+        lastLoadedData = {ticker:normalized, security, market, candles, dividends};
+      } catch (error) {
+        byId('quote-price').textContent = 'Нет данных';
+        byId('ytd-value').textContent = 'Нет данных';
+        byId('instrument-meta').textContent = `Не удалось загрузить данные по ${normalized}: ${error.message}`;
+        byId('market-data-label').textContent = 'Ошибка MOEX ISS';
+        setSearchMessage(`Ошибка загрузки ${normalized}: ${error.message}`, true);
+        setApiStatus('error','Ошибка подключения к MOEX ISS');
+      }
+    }
+
+    byId('search-instrument').addEventListener('click', () => searchInstrument(byId('instrument-query').value));
+    byId('instrument-query').addEventListener('keydown', (event) => { if (event.key === 'Enter') searchInstrument(byId('instrument-query').value); });
+    byId('refresh-instrument').addEventListener('click', () => loadInstrument(selectedTicker));
+    byId('search-results').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-select-ticker]');
+      if (button) loadInstrument(button.dataset.selectTicker, button.dataset.selectName || '');
+    });
+    document.querySelectorAll('[data-ticker]').forEach((button) => button.addEventListener('click', () => loadInstrument(button.dataset.ticker)));
+
+    // Загружаем SBER как пример, чтобы после публикации страница показывала реальные данные сразу.
+    loadInstrument('SBER', 'Сбербанк');
+  </script>
+
 </body>
 </html>

@@ -1,0 +1,193 @@
+name: Sync MOEX quotes to portfolio database
+
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: "Comma-separated MOEX tickers on TQBR"
+        required: true
+        default: "SBER,GAZP,LKOH,YDEX,TATN"
+
+permissions:
+  contents: read
+
+jobs:
+  sync-quotes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install official Russian NCA certificates for MOEX
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ROOT_SOURCE="russian_trusted_root_ca.cer"
+          SUB_SOURCE="russian_trusted_sub_ca.cer"
+          SUB_2024_SOURCE="russian_trusted_sub_ca_2024.cer"
+
+          for file in "$ROOT_SOURCE" "$SUB_SOURCE" "$SUB_2024_SOURCE"; do
+            if [[ ! -s "$file" ]]; then
+              echo "Missing certificate file: $file"
+              echo "Check exact lowercase filenames in the repository root."
+              exit 1
+            fi
+          done
+
+          install_cert() {
+            local source_file="$1"
+            local target_file="$2"
+            local temporary_file
+            temporary_file="$(mktemp)"
+            if openssl x509 -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            elif openssl x509 -inform DER -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            else
+              echo "Cannot parse certificate: $source_file"
+              rm -f "$temporary_file"
+              exit 1
+            fi
+            sudo install -m 0644 "$temporary_file" "/usr/local/share/ca-certificates/$target_file"
+            rm -f "$temporary_file"
+          }
+
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates openssl
+          install_cert "$ROOT_SOURCE" "russian-trusted-root-ca.crt"
+          install_cert "$SUB_SOURCE" "russian-trusted-sub-ca.crt"
+          install_cert "$SUB_2024_SOURCE" "russian-trusted-sub-ca-2024.crt"
+          sudo update-ca-certificates
+
+      - name: Fetch MOEX ISS quotes and send them to Cloudflare Worker
+        env:
+          WORKER_URL: ${{ secrets.MOEX_WORKER_URL }}
+          INGEST_TOKEN: ${{ secrets.MOEX_INGEST_TOKEN }}
+          TICKERS: ${{ inputs.tickers }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import os
+          import ssl
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          worker_url = (os.environ.get("WORKER_URL") or "").strip().rstrip("/")
+          ingest_token = (os.environ.get("INGEST_TOKEN") or "").strip()
+          if not worker_url or not ingest_token:
+              print("Missing GitHub Actions secrets: MOEX_WORKER_URL and/or MOEX_INGEST_TOKEN")
+              sys.exit(1)
+
+          tickers = []
+          for item in (os.environ.get("TICKERS") or "SBER").split(","):
+              ticker = item.strip().upper()
+              if ticker and ticker not in tickers:
+                  if not all(ch.isalnum() or ch in "._-" for ch in ticker) or len(ticker) > 20:
+                      print(f"Invalid ticker in workflow input: {ticker}")
+                      sys.exit(1)
+                  tickers.append(ticker)
+          if not tickers:
+              print("No tickers supplied")
+              sys.exit(1)
+          if len(tickers) > 30:
+              print("Maximum 30 tickers per run")
+              sys.exit(1)
+
+          context = ssl.create_default_context()
+          quotes = []
+          failures = []
+
+          def first_row(payload, block_name):
+              block = payload.get(block_name) or {}
+              columns = block.get("columns") or []
+              rows = block.get("data") or []
+              if not rows:
+                  return {}
+              return dict(zip(columns, rows[0]))
+
+          for ticker in tickers:
+              path = (
+                  "https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/"
+                  f"securities/{urllib.parse.quote(ticker)}.json"
+                  "?iss.meta=off&iss.only=securities,marketdata"
+              )
+              request = urllib.request.Request(
+                  path,
+                  headers={
+                      "Accept": "application/json",
+                      "User-Agent": "MOEX-Paper-Portfolio-quote-sync/0.1",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=30, context=context) as response:
+                      payload = json.loads(response.read().decode("utf-8"))
+                  security = first_row(payload, "securities")
+                  market = first_row(payload, "marketdata")
+                  raw_price = market.get("LAST")
+                  price = float(raw_price) if raw_price not in (None, "") else None
+                  if price is None or price <= 0:
+                      failures.append(f"{ticker}: no positive LAST price in MOEX ISS response")
+                      continue
+
+                  company_name = (
+                      security.get("SHORTNAME")
+                      or security.get("SECNAME")
+                      or security.get("NAME")
+                      or ticker
+                  )
+                  quotes.append({
+                      "ticker": ticker,
+                      "company_name": str(company_name),
+                      "last_price": price,
+                      "quote_time": market.get("UPDATETIME") or market.get("LASTTRADETIME") or market.get("SYSTIME"),
+                      "trading_date": market.get("TRADEDATE") or security.get("PREVTRADEDATE"),
+                  })
+                  print(f"Fetched {ticker}: LAST={price}; time={quotes[-1]['quote_time']}; date={quotes[-1]['trading_date']}")
+              except Exception as exc:
+                  failures.append(f"{ticker}: {type(exc).__name__}: {exc}")
+
+          if not quotes:
+              print("No valid quotes could be fetched.")
+              for item in failures:
+                  print(f"SKIPPED: {item}")
+              sys.exit(1)
+
+          payload = json.dumps({"source": "MOEX ISS", "quotes": quotes}, ensure_ascii=False).encode("utf-8")
+          endpoint = worker_url + "/api/internal/moex-snapshot"
+          post_request = urllib.request.Request(
+              endpoint,
+              data=payload,
+              method="POST",
+              headers={
+                  "Authorization": "Bearer " + ingest_token,
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+                  "User-Agent": "MOEX-Paper-Portfolio-quote-sync/0.1",
+              },
+          )
+          try:
+              with urllib.request.urlopen(post_request, timeout=30, context=context) as response:
+                  result = json.loads(response.read().decode("utf-8"))
+                  print(f"Worker HTTP status: {response.status}")
+          except urllib.error.HTTPError as exc:
+              detail = exc.read().decode("utf-8", errors="replace")
+              print(f"Cloudflare Worker rejected quote batch: HTTP {exc.code}: {detail}")
+              sys.exit(1)
+          except Exception as exc:
+              print(f"Cloudflare Worker request failed: {type(exc).__name__}: {exc}")
+              sys.exit(1)
+
+          if not result.get("ok"):
+              print("Worker response was not successful:", json.dumps(result, ensure_ascii=False))
+              sys.exit(1)
+
+          print(f"SUCCESS: saved {result.get('saved')} quote(s): {', '.join(result.get('tickers', []))}")
+          for item in failures:
+              print(f"SKIPPED: {item}")
+          PY

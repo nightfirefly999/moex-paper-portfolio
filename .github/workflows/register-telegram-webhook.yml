@@ -1,0 +1,84 @@
+name: Register Telegram webhook
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  register-webhook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Register and verify webhook
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          MOEX_WORKER_URL: ${{ secrets.MOEX_WORKER_URL }}
+        run: |
+          set -euo pipefail
+
+          : "${TELEGRAM_BOT_TOKEN:?Missing repository secret TELEGRAM_BOT_TOKEN}"
+          : "${TELEGRAM_WEBHOOK_SECRET:?Missing repository secret TELEGRAM_WEBHOOK_SECRET}"
+          : "${MOEX_WORKER_URL:?Missing repository secret MOEX_WORKER_URL}"
+
+          # Mask values in the Actions log even if a later command fails.
+          echo "::add-mask::${TELEGRAM_BOT_TOKEN}"
+          echo "::add-mask::${TELEGRAM_WEBHOOK_SECRET}"
+
+          API_BASE="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
+          WEBHOOK_URL="${MOEX_WORKER_URL%/}/api/telegram/webhook"
+
+          echo "Checking Telegram bot credentials..."
+          ME_JSON="$(curl --silent --show-error --fail \
+            --connect-timeout 10 --max-time 30 \
+            "${API_BASE}/getMe")"
+
+          if ! jq -e '.ok == true' >/dev/null <<< "${ME_JSON}"; then
+            echo "Telegram getMe did not return ok=true."
+            jq '{ok, description}' <<< "${ME_JSON}" || true
+            exit 1
+          fi
+
+          BOT_USERNAME="$(jq -r '.result.username // empty' <<< "${ME_JSON}")"
+          if [[ -z "${BOT_USERNAME}" ]]; then
+            echo "Telegram response did not contain a bot username."
+            exit 1
+          fi
+          echo "Telegram credentials verified for @${BOT_USERNAME}."
+
+          echo "Registering webhook URL: ${WEBHOOK_URL}"
+          PAYLOAD="$(jq -n \
+            --arg url "${WEBHOOK_URL}" \
+            --arg secret "${TELEGRAM_WEBHOOK_SECRET}" \
+            '{url:$url, secret_token:$secret, allowed_updates:["message","callback_query"], max_connections:5, drop_pending_updates:false}')"
+
+          SET_JSON="$(curl --silent --show-error --fail \
+            --connect-timeout 10 --max-time 30 \
+            --request POST \
+            --header 'Content-Type: application/json' \
+            --data "${PAYLOAD}" \
+            "${API_BASE}/setWebhook")"
+
+          if ! jq -e '.ok == true and .result == true' >/dev/null <<< "${SET_JSON}"; then
+            echo "Telegram setWebhook did not return ok=true/result=true."
+            jq '{ok, description, result}' <<< "${SET_JSON}" || true
+            exit 1
+          fi
+          echo "Telegram accepted the webhook registration."
+
+          echo "Verifying registered webhook..."
+          INFO_JSON="$(curl --silent --show-error --fail \
+            --connect-timeout 10 --max-time 30 \
+            "${API_BASE}/getWebhookInfo")"
+
+          if ! jq -e --arg url "${WEBHOOK_URL}" '.ok == true and .result.url == $url' >/dev/null <<< "${INFO_JSON}"; then
+            echo "Webhook verification failed or returned a different URL."
+            jq '{ok, description, result: {url: .result.url, pending_update_count: .result.pending_update_count, last_error_date: .result.last_error_date, last_error_message: .result.last_error_message}}' <<< "${INFO_JSON}" || true
+            exit 1
+          fi
+
+          jq '{ok, result: {url: .result.url, pending_update_count: .result.pending_update_count, max_connections: .result.max_connections, allowed_updates: .result.allowed_updates, last_error_date: .result.last_error_date, last_error_message: .result.last_error_message}}' <<< "${INFO_JSON}"
+          echo "SUCCESS: Telegram webhook is registered and verified."

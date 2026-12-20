@@ -214,6 +214,76 @@ async function getTrades(request, env, url) {
   });
 }
 
+async function getParticipants(request, env, url) {
+  if (!env.DB) return errorResponse(request, "D1 binding DB не подключён к Worker.", 503);
+
+  const rawLimit = Number(url.searchParams.get("limit") || 100);
+  const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 200) : 100;
+  const registeredRow = await env.DB.prepare("SELECT COUNT(*) AS count FROM participants").first();
+  const totals = await env.DB.prepare(`
+    SELECT
+      COUNT(*) AS trade_count,
+      COUNT(DISTINCT telegram_user_id) AS active_participants,
+      SUM(CASE WHEN side = 'BUY' THEN 1 ELSE 0 END) AS buy_count,
+      SUM(CASE WHEN side = 'SELL' THEN 1 ELSE 0 END) AS sell_count,
+      COALESCE(SUM(gross_amount), 0) AS gross_turnover,
+      MAX(created_at) AS last_trade_at
+    FROM trades
+  `).first();
+  const { results = [] } = await env.DB.prepare(`
+    SELECT
+      p.display_name,
+      COUNT(t.id) AS trade_count,
+      SUM(CASE WHEN t.side = 'BUY' THEN 1 ELSE 0 END) AS buy_count,
+      SUM(CASE WHEN t.side = 'SELL' THEN 1 ELSE 0 END) AS sell_count,
+      COALESCE(SUM(t.gross_amount), 0) AS gross_turnover,
+      MIN(t.created_at) AS first_trade_at,
+      MAX(t.created_at) AS last_trade_at
+    FROM participants AS p
+    INNER JOIN trades AS t ON t.telegram_user_id = p.telegram_user_id
+    GROUP BY p.telegram_user_id, p.display_name
+    ORDER BY trade_count DESC, gross_turnover DESC, last_trade_at DESC
+    LIMIT ?
+  `).bind(limit).all();
+
+  // Never expose Telegram IDs, usernames, or first names in this public endpoint.
+  // Disambiguate duplicate legacy/default labels without revealing private identifiers.
+  const nameCounts = new Map();
+  const participants = results.map((row) => {
+    const rawName = String(row.display_name || "Участник").trim() || "Участник";
+    const key = rawName.toLocaleLowerCase("ru-RU");
+    const occurrence = (nameCounts.get(key) || 0) + 1;
+    nameCounts.set(key, occurrence);
+    const displayName = rawName.toLocaleLowerCase("ru-RU") === "участник"
+      ? `Без псевдонима №${occurrence}`
+      : (occurrence > 1 ? `${rawName} · ${occurrence}` : rawName);
+    return {
+      display_name: displayName,
+      trade_count: Number(row.trade_count || 0),
+      buy_count: Number(row.buy_count || 0),
+      sell_count: Number(row.sell_count || 0),
+      gross_turnover: Number(row.gross_turnover || 0),
+      first_trade_at: row.first_trade_at,
+      last_trade_at: row.last_trade_at,
+    };
+  });
+
+  return jsonResponse(request, {
+    ok: true,
+    registered_participants: Number(registeredRow?.count || 0),
+    active_participants: Number(totals?.active_participants || 0),
+    total_trade_count: Number(totals?.trade_count || 0),
+    buy_count: Number(totals?.buy_count || 0),
+    sell_count: Number(totals?.sell_count || 0),
+    gross_turnover: Number(totals?.gross_turnover || 0),
+    last_trade_at: totals?.last_trade_at || null,
+    count: participants.length,
+    participants,
+    ranking_basis: "Количество сделок, затем оборот",
+    note: "Это рейтинг активности, а не индивидуальной доходности. Все участники используют один общий учебный портфель; персональная прибыль и убыток не рассчитываются.",
+  });
+}
+
 async function getQuotes(request, env, url) {
   if (!env.DB) return errorResponse(request, "D1 binding DB не подключён к Worker.", 503);
 
@@ -491,6 +561,34 @@ async function sendRecentTrades(env, chatId) {
   await sendTelegramMessage(env, chatId, lines.join("\n"));
 }
 
+async function sendParticipantSummary(env, chatId) {
+  const { results = [] } = await env.DB.prepare(`
+    SELECT p.display_name,
+           COUNT(t.id) AS trade_count,
+           SUM(CASE WHEN t.side = 'BUY' THEN 1 ELSE 0 END) AS buy_count,
+           SUM(CASE WHEN t.side = 'SELL' THEN 1 ELSE 0 END) AS sell_count,
+           COALESCE(SUM(t.gross_amount), 0) AS gross_turnover
+    FROM participants p
+    INNER JOIN trades t ON t.telegram_user_id = p.telegram_user_id
+    GROUP BY p.telegram_user_id, p.display_name
+    ORDER BY trade_count DESC, gross_turnover DESC
+    LIMIT 10
+  `).all();
+  if (!results.length) {
+    return sendTelegramMessage(env, chatId, "Пока нет участников с совершёнными сделками. Чтобы указать публичное имя, используйте /name ВашПсевдоним.");
+  }
+  const lines = [
+    "АКТИВНОСТЬ УЧАСТНИКОВ",
+    "Рейтинг по количеству сделок и обороту, не по доходности.",
+    "Портфель общий, персональная прибыль не рассчитывается.",
+    "",
+    ...results.map((row, index) => `${index + 1}. ${row.display_name || "Участник"} — ${Number(row.trade_count || 0)} сделок · покупок ${Number(row.buy_count || 0)} · продаж ${Number(row.sell_count || 0)} · оборот ${formatRub(row.gross_turnover)}`),
+    "",
+    "Задать или изменить своё имя: /name ВашПсевдоним",
+  ];
+  await sendTelegramMessage(env, chatId, lines.join("\n"));
+}
+
 async function showTelegramQuote(env, chatId, quote) {
   const lotSize = Math.max(1, Number(quote.lot_size || 1));
   const price = Number(quote.last_price);
@@ -570,21 +668,35 @@ async function handleTelegramMessage(env, message, updateId) {
       "",
       "/portfolio — общий портфель",
       "/trades — последние сделки",
-      "/name Псевдоним — имя в публичном журнале",
+      "/participants — активность участников",
+      "/name Псевдоним — задать публичное имя",
       "/cancel — отменить текущую операцию",
       "",
-      "По умолчанию в журнале отображается «Участник». Ваш Telegram ID не публикуется.",
-    ].join("\n"), { keyboard: [[{ text: "Общий портфель" }, { text: "Последние сделки" }]], resize_keyboard: true });
+      "По умолчанию в журнале отображается «Участник». После /name псевдоним будет применён и к вашим предыдущим сделкам. Telegram ID не публикуется.",
+    ].join("\n"), { keyboard: [[{ text: "Общий портфель" }, { text: "Последние сделки" }], [{ text: "Активность участников" }]], resize_keyboard: true });
     return;
   }
   if (command === "/name") {
-    const newName = text.slice(command.length).trim();
-    if (!newName || newName.length > 32 || /[\r\n<>]/.test(newName)) {
-      await sendTelegramMessage(env, chatId, "Укажите псевдоним длиной от 1 до 32 символов: /name Investor42");
+    const newName = text.slice(command.length).trim().replace(/\s+/g, " ");
+    if (!newName || Array.from(newName).length > 32 || /[\r\n<>]/.test(newName) || newName.toLocaleLowerCase("ru-RU") === "участник") {
+      await sendTelegramMessage(env, chatId, "Укажите уникальный псевдоним длиной от 1 до 32 символов (кроме слова «Участник»): /name Investor42");
       return;
     }
-    await env.DB.prepare("UPDATE participants SET display_name = ?, last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE telegram_user_id = ?").bind(newName, participant.userId).run();
-    await sendTelegramMessage(env, chatId, `Ваш псевдоним для публичного журнала сделок установлен: ${newName}`);
+    const existingNames = await env.DB.prepare("SELECT telegram_user_id, display_name FROM participants").all();
+    const normalizedName = newName.toLocaleLowerCase("ru-RU");
+    const nameTaken = (existingNames.results || []).some((row) =>
+      String(row.telegram_user_id) !== participant.userId &&
+      String(row.display_name || "").trim().toLocaleLowerCase("ru-RU") === normalizedName
+    );
+    if (nameTaken) {
+      await sendTelegramMessage(env, chatId, "Этот псевдоним уже занят. Выберите другое публичное имя.");
+      return;
+    }
+    await env.DB.batch([
+      env.DB.prepare("UPDATE participants SET display_name = ?, last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE telegram_user_id = ?").bind(newName, participant.userId),
+      env.DB.prepare("UPDATE trades SET display_name = ? WHERE telegram_user_id = ?").bind(newName, participant.userId),
+    ]);
+    await sendTelegramMessage(env, chatId, `Ваш публичный псевдоним установлен: ${newName}. Он также применён к вашим предыдущим сделкам в журнале.`);
     return;
   }
   if (command === "/cancel") {
@@ -598,6 +710,10 @@ async function handleTelegramMessage(env, message, updateId) {
   }
   if (command === "/trades" || text === "Последние сделки") {
     await sendRecentTrades(env, chatId);
+    return;
+  }
+  if (command === "/participants" || text === "Активность участников") {
+    await sendParticipantSummary(env, chatId);
     return;
   }
 
@@ -901,11 +1017,12 @@ export default {
         return jsonResponse(request, {
           ok: true,
           service: "MOEX Paper Portfolio API",
-          version: "0.4.0",
+          version: "0.5.0",
           endpoints: [
             "/api/health",
             "/api/portfolio",
             "/api/trades",
+            "/api/participants",
             "/api/quotes",
             "/api/quote?ticker=SBER",
             "POST /api/internal/moex-snapshot (protected)",
@@ -916,6 +1033,7 @@ export default {
       if (url.pathname === "/api/health") return await getHealth(request, env);
       if (url.pathname === "/api/portfolio") return await getPortfolio(request, env);
       if (url.pathname === "/api/trades") return await getTrades(request, env, url);
+      if (url.pathname === "/api/participants") return await getParticipants(request, env, url);
       if (url.pathname === "/api/quotes") return await getQuotes(request, env, url);
       if (url.pathname === "/api/quote") return await getQuote(request, env, url);
       return errorResponse(request, "Маршрут не найден.", 404);

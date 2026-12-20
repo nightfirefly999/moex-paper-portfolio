@@ -1,1 +1,63 @@
-1
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import sync_company_dividends as sync
+
+
+class DividendParserTests(unittest.TestCase):
+    def test_sber_ordinary_share_amount_and_record_date(self):
+        html = """
+        <table>
+          <tr><th>Year of payment</th><th>For the year</th><th>Date for determining parties</th>
+          <th>Total size</th><th>Ordinary share dividends</th><th>Payment per share</th>
+          <th>Par value</th><th>Preferred share dividends</th><th>Payment per share</th><th>Par value</th></tr>
+          <tr><td>2026</td><td>2025</td><td>20.07.2026</td><td>850000</td><td>812000</td>
+          <td>37,64</td><td>3</td><td>37640</td><td>37,64</td><td>3</td></tr>
+        </table>
+        """
+        events = sync.parse_sber(html)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["value_per_share"], 37.64)
+        self.assertEqual(events[0]["record_date"], "2026-07-20")
+        self.assertEqual(events[0]["event_stage"], "paid")
+
+    def test_lukoil_period_amount_and_record_date(self):
+        html = """
+        <table>
+          <tr><th>Год выплаты</th><th>По результатам</th><th>Дивиденд на 1 акцию, руб.</th>
+          <th>Размер объявленных дивидендов</th><th>Дата, на которую определяются лица, имеющие право на получение дивидендов</th></tr>
+          <tr><td>2026*</td><td>девяти месяцев 2026 года</td><td>535</td><td>370 683 182 670</td><td>9 декабря 2026 года</td></tr>
+          <tr><td> </td><td>Всего</td><td>535</td><td></td><td></td></tr>
+        </table>
+        """
+        events = sync.parse_lukoil(html)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["value_per_share"], 535)
+        self.assertEqual(events[0]["record_date"], "2026-12-09")
+
+    def test_yandex_skips_aggregate_year_rows_to_avoid_double_count(self):
+        html = """
+        <table>
+          <tr><th>Период</th><th>Общая сумма дивидендов</th><th>Размер дивиденда на 1 акцию</th></tr>
+          <tr><td>2025 год</td><td>72 384 929 470</td><td>190 руб.</td></tr>
+          <tr><td>по результатам 1П25</td><td>30 382 454 560</td><td>80 руб.</td></tr>
+          <tr><td>по результатам 2025</td><td>42 002 474 910</td><td>110 руб.</td></tr>
+          <tr><td>2026 год</td><td></td><td></td></tr>
+          <tr><td>по результатам 1П26</td><td>41 758 426 160</td><td>110 руб.</td></tr>
+        </table>
+        """
+        events = sync.parse_yandex(html)
+        self.assertEqual(len(events), 3)
+        self.assertEqual([event["value_per_share"] for event in events], [80, 110, 110])
+        self.assertEqual(events[-1]["declared_date"], "2026-09-09")
+
+    def test_date_and_number_helpers(self):
+        self.assertEqual(sync.parse_date("21 января 2027 г."), "2027-01-21")
+        self.assertEqual(sync.parse_number("370 683 182 670 руб."), 370683182670)
+        self.assertEqual(sync.parse_number("37,64"), 37.64)
+
+
+if __name__ == "__main__":
+    unittest.main()

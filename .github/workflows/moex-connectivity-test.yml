@@ -1,0 +1,64 @@
+name: MOEX ISS connectivity test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-moex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Test HTTPS connection to MOEX ISS
+        run: |
+          python - <<'PY'
+          import json
+          import sys
+          import urllib.request
+
+          url = (
+              "https://iss.moex.com/iss/engines/stock/markets/shares/"
+              "boards/TQBR/securities/SBER.json"
+              "?iss.meta=off&iss.only=securities,marketdata"
+          )
+          request = urllib.request.Request(
+              url,
+              headers={
+                  "Accept": "application/json",
+                  "User-Agent": "MOEX-Paper-Portfolio-connectivity-test/1.0",
+              },
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=25) as response:
+                  status = response.status
+                  final_url = response.geturl()
+                  payload = json.loads(response.read().decode("utf-8"))
+          except Exception as exc:
+              print(f"MOEX HTTPS request FAILED: {type(exc).__name__}: {exc}")
+              sys.exit(1)
+
+          print(f"HTTP status: {status}")
+          print(f"Final URL scheme: {final_url.split(':', 1)[0]}")
+          print("TLS certificate validation: enabled (standard runner trust store)")
+
+          def first_row(block_name):
+              block = payload.get(block_name) or {}
+              columns = block.get("columns") or []
+              rows = block.get("data") or []
+              if not rows:
+                  return {}
+              return dict(zip(columns, rows[0]))
+
+          security = first_row("securities")
+          market = first_row("marketdata")
+
+          print(f"Security: {security.get('SHORTNAME') or security.get('SECNAME') or 'SBER'}")
+          print(f"Ticker: {security.get('SECID') or market.get('SECID') or 'SBER'}")
+          print(f"LAST: {market.get('LAST')}")
+          print(f"UPDATETIME: {market.get('UPDATETIME') or market.get('LASTTRADETIME')}")
+          print(f"TRADEDATE: {market.get('TRADEDATE')}")
+          print("RESULT: GitHub Actions runner reached MOEX ISS over HTTPS and parsed JSON.")
+          PY

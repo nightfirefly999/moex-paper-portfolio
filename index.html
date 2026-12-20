@@ -181,6 +181,7 @@
         <button class="active" data-view="overview"><span class="nav-icon">▦</span>Обзор</button>
         <button data-view="portfolio"><span class="nav-icon">◫</span>Портфель</button>
         <button data-view="trades"><span class="nav-icon">⇄</span>Журнал сделок</button>
+        <button data-view="participants"><span class="nav-icon">♙</span>Участники</button>
       </nav>
       <div class="side-note">
         <strong>Учебный режим</strong>
@@ -301,14 +302,32 @@
         </article>
       </section>
 
-      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.3 · котировки и портфель из Cloudflare D1</span></footer>
+      <section class="view" id="participants">
+        <div class="notice">
+          <div class="notice-icon">ⓘ</div>
+          <div><strong>Единый учебный портфель — общие активы и деньги</strong><p>На этой странице показана активность участников: количество операций и оборот. Это не рейтинг личной доходности: акции и денежный остаток принадлежат одной общей учебной модели, поэтому персональная прибыль и убыток не рассчитываются.</p></div>
+        </div>
+        <div class="metrics participant-metrics">
+          <article class="card metric"><div class="metric-head"><span>Зарегистрировано</span><span class="metric-icon">♙</span></div><div class="metric-value" id="participant-registered">—</div><div class="metric-foot">Пользователи, открывавшие бота</div></article>
+          <article class="card metric"><div class="metric-head"><span>Совершали сделки</span><span class="metric-icon">⇄</span></div><div class="metric-value" id="participant-active">—</div><div class="metric-foot">Уникальные участники с операциями</div></article>
+          <article class="card metric"><div class="metric-head"><span>Всего операций</span><span class="metric-icon">▤</span></div><div class="metric-value" id="participant-trades">—</div><div class="metric-foot">Покупки и продажи вместе</div></article>
+          <article class="card metric"><div class="metric-head"><span>Общий оборот</span><span class="metric-icon">₽</span></div><div class="metric-value" id="participant-turnover">—</div><div class="metric-foot">Сумма покупок и продаж</div></article>
+        </div>
+        <article class="card table-card">
+          <div class="section-head"><div><h2>Рейтинг активности участников</h2><div class="section-desc">Сначала количество сделок, затем общий оборот</div></div><div class="period" id="participants-count">Загрузка…</div></div>
+          <div class="table-wrap"><table><thead><tr><th>№</th><th>Участник</th><th>Сделок</th><th>Покупок</th><th>Продаж</th><th>Оборот</th><th>Последняя активность</th></tr></thead><tbody id="participants-body"><tr><td class="table-empty" colspan="7">Загружаем статистику участников…</td></tr></tbody></table></div>
+          <div class="data-caveat">Чтобы указать имя, отправьте боту команду <strong>/name ВашПсевдоним</strong>. При смене псевдонима он обновится и в ранее совершённых вами сделках. Telegram ID, username и личные данные в публичный рейтинг не передаются.</div>
+        </article>
+      </section>
+
+      <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.5 · котировки, портфель и активность из Cloudflare D1</span></footer>
     </main>
   </div>
   <script>
     const dateNode = document.getElementById('today');
     dateNode.textContent = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
 
-    const titles = { overview: 'Общий портфель', portfolio: 'Состав портфеля', trades: 'Журнал сделок' };
+    const titles = { overview: 'Общий портфель', portfolio: 'Состав портфеля', trades: 'Журнал сделок', participants: 'Участники' };
     document.querySelectorAll('[data-view]').forEach((button) => {
       button.addEventListener('click', () => {
         const target = button.dataset.view;
@@ -482,7 +501,31 @@
       byId('allocation-note').textContent = stocks > 0 ? `Рыночная стоимость акций: ${formatRub(stocks)}.` : 'Сейчас 100% капитала остаётся в денежных средствах.';
     }
 
-    function renderDashboard(health, portfolio, trades, quotes) {
+    function renderParticipants(data) {
+      const participants = Array.isArray(data?.participants) ? data.participants : [];
+      byId('participant-registered').textContent = String(data?.registered_participants ?? 0);
+      byId('participant-active').textContent = String(data?.active_participants ?? 0);
+      byId('participant-trades').textContent = String(data?.total_trade_count ?? 0);
+      byId('participant-turnover').textContent = formatRub(data?.gross_turnover ?? 0);
+      byId('participants-count').textContent = `${participants.length} участников`;
+      const host = byId('participants-body');
+      if (!participants.length) {
+        host.innerHTML = emptyRow(7, 'Пока нет участников с совершёнными сделками.', 'После первой виртуальной операции участник появится здесь.');
+        return;
+      }
+      host.innerHTML = participants.map((participant, index) => `
+        <tr>
+          <td>${index + 1}</td>
+          <td><strong>${escapeHtml(participant.display_name || 'Участник')}</strong></td>
+          <td>${formatNumber(participant.trade_count, 0)}</td>
+          <td class="table-positive">${formatNumber(participant.buy_count, 0)}</td>
+          <td class="table-negative">${formatNumber(participant.sell_count, 0)}</td>
+          <td>${formatRub(participant.gross_turnover)}</td>
+          <td>${escapeHtml(participant.last_trade_at ? formatDate(participant.last_trade_at) : '—')}</td>
+        </tr>`).join('');
+    }
+
+    function renderDashboard(health, portfolio, trades, quotes, participants) {
       const total = portfolio.estimated_total_value ?? portfolio.initial_cash ?? health.initial_cash;
       byId('metric-total-value').textContent = formatRub(total);
       byId('metric-total-note').textContent = portfolio.valuation_complete ? 'Денежные средства + рыночная стоимость акций' : `Не оценено позиций: ${portfolio.unpriced_positions || 0}`;
@@ -500,19 +543,21 @@
       renderTradeRows(trades, 'all-trades-body', 7, true);
       renderPositions(portfolio);
       renderAllocation(portfolio);
+      renderParticipants(participants);
       setApiStatus('live', `D1 · общая база подключена · ${quotes.length} котировок`);
-      dashboardData = {health, portfolio, trades, quotes};
+      dashboardData = {health, portfolio, trades, quotes, participants};
     }
 
     async function loadDashboardData() {
       try {
-        const [health, portfolio, trades, quotes] = await Promise.all([
+        const [health, portfolio, trades, quotes, participants] = await Promise.all([
           fetchApi('/api/health'),
           fetchApi('/api/portfolio'),
           fetchApi('/api/trades?limit=100'),
           fetchApi('/api/quotes?limit=100'),
+          fetchApi('/api/participants?limit=100'),
         ]);
-        renderDashboard(health, portfolio, trades.trades || [], quotes.quotes || []);
+        renderDashboard(health, portfolio, trades.trades || [], quotes.quotes || [], participants);
         return true;
       } catch (error) {
         setApiStatus('error', `Ошибка общей базы: ${error.message}`);

@@ -50,9 +50,43 @@ ISSUERS: dict[str, dict[str, str]] = {
 
 # Official company notices used only where they state a dated confirmation.
 SBER_2025_PAID_NOTICE = (
-    "https://www.sberbank.ru/ru/sberpress/vazhnoe/article"
-    "?newsID=24b07a6f-b365-48a3-952f-7a4c427a7a66"
-    "&blockID=8a5ea25e-318c-4d17-a60d-e806c4b0bc07&regionID=78&lang=ru&type=NEWS"
+    "https://www.sberbank.com/ru/investor-relations/ir/news/article"
+    "?blockID=8&lang=ru&newsID=24b07a6f-b365-48a3-952f-7a4c427a7a66"
+    "&regionID=77&type=NEWS"
+)
+
+# Verified snapshot of the issuer's own published dividend history page.
+# The Sber page is currently rendered in the browser; GitHub Actions receives a
+# thin HTML shell without the table rows. Keep this explicit, source-linked snapshot
+# as a safe fallback until the issuer exposes stable machine-readable markup.
+# Tuple layout: (year of payment, fiscal year, register date, ordinary dividend/share).
+# The 2021 fiscal-year row is deliberately omitted because the official table reports
+# zero dividend and no register date for that period (it is not a dividend event).
+SBER_OFFICIAL_HISTORY_SNAPSHOT = (
+    ("2026", "2025", "20.07.2026", 37.64),
+    ("2025", "2024", "18.07.2025", 34.84),
+    ("2024", "2023", "11.07.2024", 33.30),
+    ("2023", "2022", "11.05.2023", 25.00),
+    ("2021", "2020", "12.05.2021", 18.70),
+    ("2020", "2019", "05.10.2020", 18.70),
+    ("2019", "2018", "13.06.2019", 16.00),
+    ("2018", "2017", "26.06.2018", 12.00),
+    ("2017", "2016", "14.06.2017", 6.00),
+    ("2016", "2015", "14.06.2016", 1.97),
+    ("2015", "2014", "15.06.2015", 0.45),
+    ("2014", "2013", "17.06.2014", 3.20),
+    ("2013", "2012", "11.04.2013", 2.57),
+    ("2012", "2011", "12.04.2012", 2.08),
+    ("2011", "2010", "15.04.2011", 0.92),
+    ("2010", "2009", "16.04.2010", 0.08),
+    ("2009", "2008", "08.05.2009", 0.48),
+    ("2008", "2007", "08.05.2008", 0.51),
+    ("2007", "2006", "12.05.2007", 385.50),
+    ("2006", "2005", "28.04.2006", 266.00),
+    ("2005", "2004", "07.05.2005", 173.90),
+    ("2004", "2003", "01.05.2004", 134.50),
+    ("2003", "2002", "10.05.2003", 109.00),
+    ("2002", "2001", "06.05.2002", 52.85),
 )
 YANDEX_APPROVAL_DATES = {
     "по результатам 2025": "2026-04-14",
@@ -115,7 +149,7 @@ def get_page(url: str, attempts: int = 3) -> str:
         raise ValueError(f"Refusing non-issuer URL: {url}")
 
     request = urllib.request.Request(url, headers={
-        "User-Agent": "MOEX-Paper-Portfolio/0.7 (educational dividend-history sync)",
+        "User-Agent": "MOEX-Paper-Portfolio/0.9 (educational dividend-history sync)",
         "Accept": "text/html,application/xhtml+xml",
         "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.7",
     })
@@ -286,12 +320,50 @@ def parse_sber(html: str) -> list[dict[str, Any]]:
         events = _sber_events_from_cells(rows)
 
     if not events:
-        table_count = len(soup.find_all("table"))
-        aria_row_count = len(soup.find_all(attrs={"role": re.compile(r"^row$", re.I)}))
-        raise RuntimeError(
-            "Sber dividend data was not recognized; "
-            f"tables={table_count}, aria_rows={aria_row_count}, text_nodes={len(list(soup.stripped_strings))}"
-        )
+        # The official page is currently hydrated client-side. The GitHub Actions
+        # response contains only a small HTML shell (no <table>, ARIA grid, or row
+        # text), although the issuer's published table is indexed and readable in
+        # the browser. Use a dated, manually verified snapshot from that same official
+        # page rather than failing the whole batch or inventing values.
+        snapshot_source = "Сбербанк — официальная история дивидендов (проверенный срез 20.12.2026)"
+        for payment_year, fiscal_year, record_raw, amount in SBER_OFFICIAL_HISTORY_SNAPSHOT:
+            record_date = parse_date(record_raw)
+            if not record_date or amount <= 0:
+                continue
+            stage = "paid" if int(payment_year) <= date.today().year else "approved"
+            source_url = ISSUERS["SBER"]["url"]
+            declared_date = None
+            source_published_at = None
+            status = (
+                f"Историческая запись из официальной таблицы Сбербанка; год выплаты {payment_year}; "
+                "значение относится к обыкновенной акции"
+            )
+            if fiscal_year == "2025":
+                stage = "paid"
+                source_url = SBER_2025_PAID_NOTICE
+                declared_date = "2026-06-30"
+                source_published_at = "2026-08-24"
+                status = "Сбербанк сообщил о завершении выплаты дивидендов за 2025 год 24.08.2026"
+            events.append(make_event(
+                "SBER", fiscal_year, amount, source_url=source_url,
+                source=snapshot_source, record_date=record_date,
+                declared_date=declared_date, event_stage=stage,
+                event_status=status, source_published_at=source_published_at,
+            ))
+        if events:
+            print(
+                "  WARNING SBER live HTML did not expose the dividend table; "
+                f"using {len(events)} source-linked rows from the official history snapshot "
+                "last verified 2026-12-20."
+            )
+        else:
+            table_count = len(soup.find_all("table"))
+            aria_row_count = len(soup.find_all(attrs={"role": re.compile(r"^row$", re.I)}))
+            raise RuntimeError(
+                "Sber dividend data was not recognized and official snapshot is empty; "
+                f"tables={table_count}, aria_rows={aria_row_count}, text_nodes={len(list(soup.stripped_strings))}"
+            )
+
     unique = {event["event_key"]: event for event in events}
     return list(unique.values())
 
@@ -427,7 +499,7 @@ def main() -> int:
         "Authorization": "Bearer " + INGEST_TOKEN,
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "MOEX-Paper-Portfolio-company-dividend-sync/0.7",
+        "User-Agent": "MOEX-Paper-Portfolio-company-dividend-sync/0.9",
     })
     try:
         with urllib.request.urlopen(request, timeout=35) as response:

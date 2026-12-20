@@ -141,6 +141,79 @@ class DividendParserTests(unittest.TestCase):
         self.assertIsNone(h126["payment_date"])
         self.assertEqual(h126["declared_date"], "2026-09-09")
 
+
+    def test_gazprom_2025_no_dividend_is_not_a_zero_payout(self):
+        html = """
+        <html><body>
+          <h1>ПАО Газпром</h1>
+          <p>Решение общего собрания от 26 июня 2026 года.</p>
+          <p>По итогам 2025 года дивиденды по акциям ПАО Газпром не объявлять и не выплачивать.</p>
+        </body></html>
+        """
+        events = sync.parse_gazprom(html)
+        self.assertEqual(len(events), 1)
+        self.assertIsNone(events[0]["value_per_share"])
+        self.assertEqual(events[0]["event_type"], "no_dividend_decision")
+        self.assertEqual(events[0]["event_stage"], "not_declared")
+        self.assertEqual(events[0]["declared_date"], "2026-06-26")
+
+    def test_tatneft_2025_final_topup_is_partially_paid_for_ordinary_shares(self):
+        pages = {
+            sync.TATNEFT_2025_PAID_NOTICE: """
+              <p>Обыкновенные именные акции. ISIN RU0009033591.</p>
+              <p>Отчетный период: 2025 год. Выплате подлежит 11 рублей 61 копейка.</p>
+              <p>Дата реестра 15.07.2026. Срок выплаты 19.08.2026.</p>
+              <p>98,9 % исполненной обязанности.</p>
+            """,
+            sync.TATNEFT_6M26_PAID_NOTICE: "<p>stub</p>",
+            sync.TATNEFT_9M26_RECOMMENDATION: "<p>stub</p>",
+        }
+        # The parser requires all three notices; use complete fixtures for the other periods.
+        pages[sync.TATNEFT_6M26_PAID_NOTICE] = """
+          <p>ISIN RU0009033591. Выплаченные доходы за 6 месяцев 2026 года.</p>
+          <p>32 рубля 88 копеек. Дата реестра 13.10.2026. Срок исполнения 27.10.2026. 100 %.</p>
+        """
+        pages[sync.TATNEFT_9M26_RECOMMENDATION] = """
+          <p>Рекомендация за 9 месяцев 2026 года.</p>
+          <p>Дополнительная выплата: 31 рубль 44 копейки. Дата реестра 10 января 2027.</p>
+        """
+        events = sync.parse_tatneft_notices(pages)
+        by_period = {event["period_label"]: event for event in events}
+        annual = by_period["2025 год — итоговая доплата"]
+        self.assertEqual(annual["value_per_share"], 11.61)
+        self.assertEqual(annual["event_stage"], "partially_paid")
+        self.assertEqual(annual["record_date"], "2026-07-15")
+        self.assertIsNone(annual["payment_date"])
+        self.assertEqual(annual["event_type"], "ordinary_share")
+
+    def test_tatneft_6m26_paid_and_9m26_recommended_are_distinct_incremental_events(self):
+        pages = {
+            sync.TATNEFT_2025_PAID_NOTICE: """
+              <p>ISIN RU0009033591, 2025 год, 11 рублей 61 копейка, 15.07.2026, 98,9 %.</p>
+            """,
+            sync.TATNEFT_6M26_PAID_NOTICE: """
+              <p>ISIN RU0009033591. Выплаченные доходы за 6 месяцев 2026 года.</p>
+              <p>32 рубля 88 копеек. Дата реестра 13.10.2026. Срок исполнения 27.10.2026. 100 %.</p>
+            """,
+            sync.TATNEFT_9M26_RECOMMENDATION: """
+              <p>Совет директоров рекомендует по итогам 9 месяцев 2026 года.</p>
+              <p>31 рубль 44 копейки. Дата определения лиц 10 января 2027 года.</p>
+              <p>Общий размер 64 рубля 32 копейки, включая ранее объявленные 32 рубля 88 копеек.</p>
+            """,
+        }
+        events = sync.parse_tatneft_notices(pages)
+        self.assertEqual(len(events), 3)
+        by_period = {event["period_label"]: event for event in events}
+        six_months = by_period["6 месяцев 2026 года"]
+        nine_months = by_period["9 месяцев 2026 года — дополнительный дивиденд"]
+        self.assertEqual(six_months["value_per_share"], 32.88)
+        self.assertEqual(six_months["event_stage"], "partially_paid")
+        self.assertIsNone(six_months["payment_date"])
+        self.assertEqual(nine_months["value_per_share"], 31.44)
+        self.assertEqual(nine_months["event_stage"], "recommended")
+        self.assertEqual(nine_months["record_date"], "2027-01-10")
+        self.assertEqual(len({event["event_key"] for event in events}), 3)
+
     def test_date_and_number_helpers(self):
         self.assertEqual(sync.parse_date("21 января 2027 г."), "2027-01-21")
         self.assertEqual(sync.parse_number("370 683 182 670 руб."), 370683182670)

@@ -100,6 +100,47 @@ class DividendParserTests(unittest.TestCase):
         self.assertEqual([event["value_per_share"] for event in events], [80, 110, 110])
         self.assertEqual(events[-1]["declared_date"], "2026-09-09")
 
+
+    def test_yandex_period_statuses_and_verified_payment_dates(self):
+        html = """
+        <table>
+          <tr><th>Период</th><th>Общая сумма дивидендов</th><th>Размер дивиденда на 1 акцию</th></tr>
+          <tr><td>2024 год</td><td>59 332 870 080 руб.</td><td>160 руб.</td></tr>
+          <tr><td>по результатам 1П24</td><td>29 222 790 400 руб.</td><td>80 руб.</td></tr>
+          <tr><td>по результатам 2024</td><td>30 110 079 680 руб.</td><td>80 руб.</td></tr>
+          <tr><td>2025 год</td><td>72 384 929 470</td><td>190 руб.</td></tr>
+          <tr><td>по результатам 1П25</td><td>30 382 454 560 руб.</td><td>80 руб.</td></tr>
+          <tr><td>по результатам 2025</td><td>42 002 474 910 руб.</td><td>110 руб.</td></tr>
+          <tr><td>2026 год</td><td></td><td></td></tr>
+          <tr><td>по результатам 1П26</td><td>41 758 426 160 руб.</td><td>110 руб.</td></tr>
+        </table>
+        """
+        events = sync.parse_yandex(html)
+        by_period = {event["period_label"].lower(): event for event in events}
+        self.assertEqual(len(events), 5)
+
+        h124 = by_period["по результатам 1п24"]
+        self.assertEqual(h124["event_stage"], "paid")
+        self.assertEqual(h124["payment_date"], "2024-09-20")
+
+        fy2024 = by_period["по результатам 2024"]
+        self.assertEqual(fy2024["event_stage"], "paid")
+        self.assertEqual(fy2024["payment_date"], "2025-05-16")
+
+        h125 = by_period["по результатам 1п25"]
+        self.assertEqual(h125["event_stage"], "paid")
+        self.assertEqual(h125["payment_date"], "2025-10-03")
+
+        fy2025 = by_period["по результатам 2025"]
+        self.assertEqual(fy2025["event_stage"], "paid")
+        self.assertIsNone(fy2025["payment_date"])
+        self.assertEqual(fy2025["declared_date"], "2026-04-14")
+
+        h126 = by_period["по результатам 1п26"]
+        self.assertEqual(h126["event_stage"], "approved")
+        self.assertIsNone(h126["payment_date"])
+        self.assertEqual(h126["declared_date"], "2026-09-09")
+
     def test_date_and_number_helpers(self):
         self.assertEqual(sync.parse_date("21 января 2027 г."), "2027-01-21")
         self.assertEqual(sync.parse_number("370 683 182 670 руб."), 370683182670)

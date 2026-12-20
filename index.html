@@ -542,7 +542,9 @@
       const labels = {
         recommended: 'Рекомендовано советом директоров',
         approved: 'Утверждено / опубликовано в истории эмитента',
-        paid: 'Выплата подтверждена эмитентом',
+        paid: 'Эмитент подтвердил выплату',
+        partially_paid: 'Выплата исполнена частично / с оговоркой',
+        not_declared: 'Дивиденды не объявлены',
         rejected: 'Отклонено',
         unknown: 'Статус не установлен'
       };
@@ -558,10 +560,10 @@
       const rows = events.slice(0, 50).map((event) => `
         <tr>
           <td><strong>${escapeHtml(event.company_name || event.ticker)}</strong><div class="table-muted">${escapeHtml(event.ticker)}</div></td>
-          <td>${event.value_per_share == null ? '—' : `${formatNumber(event.value_per_share,2)} ${escapeHtml(event.currency || 'RUB')}`}</td>
+          <td>${event.event_type === 'no_dividend_decision' ? 'Не объявлены' : (event.value_per_share == null ? '—' : `${formatNumber(event.value_per_share,2)} ${escapeHtml(event.currency || 'RUB')}`)}</td>
           <td>${escapeHtml(formatDate(event.record_date))}</td>
           <td>${escapeHtml(formatDate(event.payment_date))}</td>
-          <td><strong>${escapeHtml(event.period_label || 'Период не указан')}</strong><div class="table-muted">${escapeHtml(dividendStageLabel(event.event_stage))} · ${escapeHtml(event.source || 'Источник не указан')}</div>${event.source_url ? `<div><a href="${escapeHtml(event.source_url)}" target="_blank" rel="noopener noreferrer">Первоисточник</a></div>` : ''}</td>
+          <td><strong>${escapeHtml(event.period_label || 'Период не указан')}</strong><div class="table-muted">${escapeHtml(dividendStageLabel(event.event_stage))} · ${escapeHtml(event.source || 'Источник не указан')}</div>${event.event_status ? `<div class="table-muted">${escapeHtml(event.event_status)}</div>` : ''}${event.source_url ? `<div><a href="${escapeHtml(event.source_url)}" target="_blank" rel="noopener noreferrer">Первоисточник</a></div>` : ''}</td>
           <td>${escapeHtml(formatDate(event.fetched_at))}</td>
         </tr>`);
 
@@ -758,7 +760,8 @@
       host.innerHTML = events.slice(0, 8).map((event) => `
         <div class="dividend-event">
           <span>${escapeHtml(event.period_label || formatDate(event.record_date))} · ${escapeHtml(event.ticker)}${event.record_date ? ` · реестр: ${escapeHtml(formatDate(event.record_date))}` : ''}${event.payment_date ? ` · выплата: ${escapeHtml(formatDate(event.payment_date))}` : ''}${event.source_url ? ` · <a href="${escapeHtml(event.source_url)}" target="_blank" rel="noopener noreferrer">источник</a>` : ''}</span>
-          <b>${event.value_per_share === null ? 'Сумма не указана' : `${formatNumber(event.value_per_share,2)} ${escapeHtml(event.currency || 'RUB')} / акцию`} · ${escapeHtml(dividendStageLabel(event.event_stage))}</b>
+          <b>${event.event_type === 'no_dividend_decision' ? 'Дивиденды не объявлены' : (event.value_per_share === null ? 'Сумма не указана' : `${formatNumber(event.value_per_share,2)} ${escapeHtml(event.currency || 'RUB')} / акцию`)} · ${escapeHtml(dividendStageLabel(event.event_stage))}</b>
+          ${event.event_status ? `<div class="table-muted">${escapeHtml(event.event_status)}</div>` : ''}
         </div>`).join('');
     }
 

@@ -88,12 +88,51 @@ SBER_OFFICIAL_HISTORY_SNAPSHOT = (
     ("2003", "2002", "10.05.2003", 109.00),
     ("2002", "2001", "06.05.2002", 52.85),
 )
-YANDEX_APPROVAL_DATES = {
-    "по результатам 2025": "2026-04-14",
-    "по результатам 1п26": "2026-09-09",
+# Per-period confirmation metadata from Yandex's official investor releases.
+# payment_date is set only where the issuer explicitly reports completion on a date.
+# For the 2025 full-year dividend, the issuer confirms payment in April 2026 but does
+# not state an exact completion day in the cited release, so payment_date stays null.
+YANDEX_EVENT_DETAILS: dict[str, dict[str, Any]] = {
+    "по результатам 1п24": {
+        "event_stage": "paid",
+        "payment_date": "2024-09-20",
+        "source_url": "https://ir.yandex.ru/press-releases?id=29-10-2024&year=2024",
+        "source_published_at": "2024-10-29",
+        "event_status": "Яндекс сообщил, что выплатил дивиденды за первое полугодие 2024 года 20.09.2024",
+    },
+    "по результатам 2024": {
+        "declared_date": "2025-04-15",
+        "event_stage": "paid",
+        "payment_date": "2025-05-16",
+        "source_url": "https://ir.yandex.ru/press-releases?id=29-07-2025&year=2025",
+        "source_published_at": "2025-07-29",
+        "event_status": "Яндекс сообщил, что выплата дивидендов за 2024 год завершена 16.05.2025",
+    },
+    "по результатам 1п25": {
+        "declared_date": "2025-09-09",
+        "event_stage": "paid",
+        "payment_date": "2025-10-03",
+        "source_url": "https://ir.yandex.ru/press-releases?id=29-10-2025&year=2025",
+        "source_published_at": "2025-10-29",
+        "event_status": "Яндекс сообщил, что выплата дивидендов за первое полугодие 2025 года завершена 03.10.2025",
+    },
+    "по результатам 2025": {
+        "declared_date": "2026-04-14",
+        "event_stage": "paid",
+        "payment_date": None,
+        "source_url": "https://ir.yandex.ru/financial-releases?report=q2&year=2026",
+        "source_published_at": "2026-07-29",
+        "event_status": "Яндекс сообщил о выплате дивидендов за 2025 год в апреле 2026 года; точная дата завершения не указана",
+    },
+    "по результатам 1п26": {
+        "declared_date": "2026-09-09",
+        "event_stage": "approved",
+        "payment_date": None,
+        "source_url": "https://ir.yandex.ru/press-releases?id=29-10-2026-01&year=2026",
+        "source_published_at": "2026-10-29",
+        "event_status": "Акционеры утвердили дивиденды за первое полугодие 2026 года 09.09.2026; подтверждение завершения выплаты пока не найдено",
+    },
 }
-YANDEX_2025_PAID_NOTICE = "https://ir.yandex.ru/financial-releases?report=q2&year=2026"
-YANDEX_1H26_APPROVAL_NOTICE = "https://ir.yandex.ru/press-releases?id=29-10-2026-01&year=2026"
 
 RU_MONTHS = {
     "января": 1, "февраля": 2, "марта": 3, "апреля": 4,
@@ -428,18 +467,16 @@ def parse_yandex(html: str) -> list[dict[str, Any]]:
             amount = parse_number(cells[2])
             if amount is None or amount <= 0:
                 continue
-            declared_date = YANDEX_APPROVAL_DATES.get(normalized_period)
-            stage = "paid" if normalized_period == "по результатам 2025" else "approved"
-            status = "Выплата подтверждена в апреле 2026 года" if stage == "paid" else None
-            source_url = ISSUERS["YDEX"]["url"]
-            if normalized_period == "по результатам 2025":
-                source_url = YANDEX_2025_PAID_NOTICE
-            elif normalized_period == "по результатам 1п26":
-                source_url = YANDEX_1H26_APPROVAL_NOTICE
+            details = YANDEX_EVENT_DETAILS.get(normalized_period, {})
             events.append(make_event(
-                "YDEX", period_label, amount, source_url=source_url,
-                source=ISSUERS["YDEX"]["source"], declared_date=declared_date,
-                event_stage=stage, event_status=status,
+                "YDEX", period_label, amount,
+                source_url=details.get("source_url", ISSUERS["YDEX"]["url"]),
+                source=ISSUERS["YDEX"]["source"],
+                declared_date=details.get("declared_date"),
+                payment_date=details.get("payment_date"),
+                event_stage=details.get("event_stage", "approved"),
+                event_status=details.get("event_status"),
+                source_published_at=details.get("source_published_at"),
             ))
     if not events:
         raise RuntimeError("Yandex dividend table was not recognized; no events extracted")

@@ -23,6 +23,42 @@ class DividendParserTests(unittest.TestCase):
         self.assertEqual(events[0]["record_date"], "2026-07-20")
         self.assertEqual(events[0]["event_stage"], "paid")
 
+    def test_sber_aria_grid_layout(self):
+        html = """
+        <div role="table">
+          <div role="row">
+            <div role="columnheader">Year of payment</div><div role="columnheader">For the year</div>
+            <div role="columnheader">Date for determining persons</div><div role="columnheader">Total</div>
+            <div role="columnheader">Ordinary dividends</div><div role="columnheader">Payment per share</div>
+            <div role="columnheader">Par value</div><div role="columnheader">Preferred dividends</div>
+            <div role="columnheader">Payment per share</div><div role="columnheader">Par value</div>
+          </div>
+          <div role="row">
+            <div role="cell">2026</div><div role="cell">2025</div><div role="cell">20.07.2026</div>
+            <div role="cell">850 172 722 720</div><div role="cell">812 532 722 720</div><div role="cell">37,64</div>
+            <div role="cell">3</div><div role="cell">37 640 000 000</div><div role="cell">37,64</div><div role="cell">3</div>
+          </div>
+        </div>
+        """
+        events = sync.parse_sber(html)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["value_per_share"], 37.64)
+        self.assertEqual(events[0]["record_date"], "2026-07-20")
+
+    def test_sber_divs_without_html_table_elements(self):
+        # Some issuer builds render table cells as divs without ARIA roles.
+        html = """
+        <div class="row"><span>Year of payment</span><span>For the year</span><span>Date</span></div>
+        <div class="row">
+          <span>2026</span><span>2025</span><span>20.07.2026</span><span>850 172 722 720</span>
+          <span>812 532 722 720</span><span>37,64</span><span>3</span><span>37 640 000 000</span><span>37,64</span><span>3</span>
+        </div>
+        """
+        events = sync.parse_sber(html)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["value_per_share"], 37.64)
+        self.assertEqual(events[0]["record_date"], "2026-07-20")
+
     def test_lukoil_period_amount_and_record_date(self):
         html = """
         <table>

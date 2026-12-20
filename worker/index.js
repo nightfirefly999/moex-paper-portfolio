@@ -1009,40 +1009,29 @@ async function getTelegramSession(env, userId) {
 async function handleTelegramMessage(env, message, updateId) {
   const user = message.from;
   if (!user || !message.chat?.id) return;
+
   const participant = await ensureParticipant(env, user);
   const chatId = message.chat.id;
   const text = String(message.text || "").trim();
-  if (!text) {
-    await sendTelegramMessage(env, chatId, "Пока я обрабатываю текстовые сообщения. Отправьте тикер или название акции, например SBER или Сбербанк.");
-    return;
-  }
-  const command = text.split(/\s+/)[0].split("@")[0].toLowerCase();
+  const namePromptText = "Введите публичный псевдоним одним сообщением (1–32 символа).";
+  const forceNameReply = {
+    force_reply: true,
+    selective: true,
+    input_field_placeholder: "Ваш псевдоним (до 32 символов)",
+  };
 
-  if (command === "/start" || command === "/help") {
-    await sendTelegramMessage(env, chatId, [
-      "Добро пожаловать в MOEX Paper Portfolio!",
-      "",
-      "Это публичный учебный портфель с общими виртуальными деньгами. Все участники покупают и продают в одном общем портфеле; это не личные счета и не реальные биржевые сделки.",
-      "",
-      "Отправьте тикер или название акции: SBER, GAZP, LKOH, YDEX, TATN.",
-      "Затем выберите Купить или Продать, укажите количество лотов и подтвердите операцию.",
-      "",
-      "/portfolio — общий портфель",
-      "/trades — последние сделки",
-      "/participants — активность участников",
-      "/name Псевдоним — задать публичное имя",
-      "/cancel — отменить текущую операцию",
-      "",
-      "По умолчанию в журнале отображается «Участник». После /name псевдоним будет применён и к вашим предыдущим сделкам. Telegram ID не публикуется.",
-    ].join("\n"), { keyboard: [[{ text: "Общий портфель" }, { text: "Последние сделки" }], [{ text: "Активность участников" }]], resize_keyboard: true });
-    return;
-  }
-  if (command === "/name") {
-    const newName = text.slice(command.length).trim().replace(/\s+/g, " ");
+  const promptForName = async (extraText = "") => {
+    const prompt = extraText ? `${namePromptText}\n${extraText}` : namePromptText;
+    await sendTelegramMessage(env, chatId, prompt, forceNameReply);
+  };
+
+  const savePublicName = async (rawName) => {
+    const newName = String(rawName || "").trim().replace(/\s+/g, " ");
     if (!newName || Array.from(newName).length > 32 || /[\r\n<>]/.test(newName) || newName.toLocaleLowerCase("ru-RU") === "участник") {
-      await sendTelegramMessage(env, chatId, "Укажите уникальный псевдоним длиной от 1 до 32 символов (кроме слова «Участник»): /name Investor42");
+      await promptForName("Имя должно содержать от 1 до 32 символов; слово «Участник» использовать нельзя.");
       return;
     }
+
     const existingNames = await env.DB.prepare("SELECT telegram_user_id, display_name FROM participants").all();
     const normalizedName = newName.toLocaleLowerCase("ru-RU");
     const nameTaken = (existingNames.results || []).some((row) =>
@@ -1050,16 +1039,77 @@ async function handleTelegramMessage(env, message, updateId) {
       String(row.display_name || "").trim().toLocaleLowerCase("ru-RU") === normalizedName
     );
     if (nameTaken) {
-      await sendTelegramMessage(env, chatId, "Этот псевдоним уже занят. Выберите другое публичное имя.");
+      await promptForName("Это имя уже занято. Пожалуйста, выберите другое.");
       return;
     }
+
     await env.DB.batch([
       env.DB.prepare("UPDATE participants SET display_name = ?, last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE telegram_user_id = ?").bind(newName, participant.userId),
       env.DB.prepare("UPDATE trades SET display_name = ? WHERE telegram_user_id = ?").bind(newName, participant.userId),
     ]);
     await sendTelegramMessage(env, chatId, `Ваш публичный псевдоним установлен: ${newName}. Он также применён к вашим предыдущим сделкам в журнале.`);
+  };
+
+  if (!text) {
+    await sendTelegramMessage(env, chatId, "Пока я обрабатываю текстовые сообщения. Нажмите кнопку с тикером или отправьте тикер/название акции, например SBER или Сбербанк.");
     return;
   }
+
+  const commandToken = text.split(/\s+/)[0];
+  const command = commandToken.split("@")[0].toLowerCase();
+
+  // Accept a name entered as a reply to the bot's ForceReply prompt.
+  const replyText = String(message.reply_to_message?.text || "");
+  const isNamePromptReply = message.reply_to_message?.from?.is_bot === true && replyText.startsWith(namePromptText);
+  if (isNamePromptReply && !text.startsWith("/")) {
+    await savePublicName(text);
+    return;
+  }
+
+  if (command === "/start" || command === "/help") {
+    const replyKeyboard = {
+      keyboard: [
+        [{ text: "SBER" }, { text: "GAZP" }],
+        [{ text: "LKOH" }, { text: "YDEX" }, { text: "TATN" }],
+        [{ text: "/start" }, { text: "/name" }],
+        [{ text: "Общий портфель" }, { text: "Последние сделки" }],
+        [{ text: "Активность участников" }, { text: "/cancel" }],
+      ],
+      resize_keyboard: true,
+      is_persistent: true,
+      input_field_placeholder: "Выберите тикер или действие",
+    };
+
+    await sendTelegramMessage(env, chatId, [
+      "Добро пожаловать в MOEX Paper Portfolio!",
+      "",
+      "Это публичный учебный портфель с общими виртуальными деньгами. Все участники покупают и продают в одном общем портфеле; это не личные счета и не реальные биржевые сделки.",
+      "",
+      "Сначала выберите тикер кнопкой: SBER, GAZP, LKOH, YDEX или TATN.",
+      "После выбора акции появятся кнопки Купить и Продать. Затем укажите количество лотов и подтвердите операцию.",
+      "",
+      "/start — снова показать главное меню",
+      "/name — задать публичный псевдоним (бот попросит ввести его отдельным сообщением)",
+      "/portfolio — общий портфель",
+      "/trades — последние сделки",
+      "/participants — активность участников",
+      "/cancel — отменить текущую операцию",
+      "",
+      "По умолчанию в журнале отображается «Участник». После задания псевдонима он будет применён и к вашим предыдущим сделкам. Telegram ID не публикуется.",
+    ].join("\n"), replyKeyboard);
+    return;
+  }
+
+  if (command === "/name") {
+    const newName = text.slice(commandToken.length).trim();
+    if (!newName) {
+      await promptForName();
+      return;
+    }
+    await savePublicName(newName);
+    return;
+  }
+
   if (command === "/cancel") {
     await env.DB.prepare("DELETE FROM telegram_sessions WHERE telegram_user_id = ?").bind(participant.userId).run();
     await sendTelegramMessage(env, chatId, "Текущая операция отменена.");
@@ -1078,18 +1128,25 @@ async function handleTelegramMessage(env, message, updateId) {
     return;
   }
 
+  // Resolve a selected ticker before interpreting text as a trade quantity.
+  // This lets the user switch to another ticker even while a trade is in progress.
   const session = await getTelegramSession(env, participant.userId);
+  const quote = await findQuoteByUserText(env, text);
+  if (quote) {
+    if (session) {
+      await env.DB.prepare("DELETE FROM telegram_sessions WHERE telegram_user_id = ?").bind(participant.userId).run();
+      await sendTelegramMessage(env, chatId, "Предыдущая незавершённая операция отменена: выбран другой тикер.");
+    }
+    await showTelegramQuote(env, chatId, quote);
+    return;
+  }
+
   if (session?.state === "AWAIT_QUANTITY") {
     await handleTelegramQuantity(env, chatId, participant, session, text);
     return;
   }
 
-  const quote = await findQuoteByUserText(env, text);
-  if (quote) {
-    await showTelegramQuote(env, chatId, quote);
-    return;
-  }
-  await sendTelegramMessage(env, chatId, "Не нашёл эту акцию в загруженных котировках. Пока доступны: SBER, GAZP, LKOH, YDEX, TATN. Напишите тикер или название компании.");
+  await sendTelegramMessage(env, chatId, "Не нашёл эту акцию в загруженных котировках. Пока доступны: SBER, GAZP, LKOH, YDEX, TATN. Нажмите кнопку с тикером или напишите тикер/название компании.");
 }
 
 async function handleTelegramQuantity(env, chatId, participant, session, text) {

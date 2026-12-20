@@ -14,12 +14,13 @@
  *
  * Internal ingestion endpoint (GitHub Actions only):
  *   POST /api/internal/moex-snapshot
- *   POST /api/internal/moex-dividends
+ *   POST /api/internal/moex-dividends (legacy ISS ingestion)
+ *   POST /api/internal/company-dividends (official issuer website ingestion)
  *   Authorization: Bearer <MOEX_INGEST_TOKEN>
  *
- * MOEX is not fetched directly by this Worker because the current Cloudflare
- * outbound TLS trust chain rejects MOEX's certificate chain. GitHub Actions
- * fetches MOEX with the official NCA certificates and posts validated quotes.
+ * Market quotes are fetched by GitHub Actions from MOEX ISS with the official
+ * NCA certificates. Dividend history is fetched by GitHub Actions from public
+ * official issuer investor-relations pages; this does not require MOEX DataMCP.
  */
 
 const ALLOWED_ORIGINS = new Set([
@@ -108,6 +109,7 @@ async function getHealth(request, env) {
       dividend_sync_status: Number(dividendSync?.count || 0),
     },
     dividend_ingestion_configured: Boolean(env.MOEX_INGEST_TOKEN),
+    company_dividend_ingestion_configured: Boolean(env.MOEX_INGEST_TOKEN),
     telegram_configured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET),
     note: "Котировки обновляются через защищённый endpoint из GitHub Actions; история дивидендов синхронизируется отдельно. Все операции виртуальные.",
   });
@@ -383,28 +385,31 @@ async function getDividends(request, env, url) {
     eventQuery = env.DB.prepare(`
       SELECT event_key, ticker, company_name, isin, record_date, payment_date,
              declared_date, value_per_share, currency, yield_percent,
-             event_status, event_type, source, fetched_at
+             event_status, event_type, event_stage, period_label,
+             source, source_url, source_published_at, fetched_at
       FROM dividend_events
-      WHERE ticker = ?
+      WHERE ticker = ? AND source <> 'MOEX ISS'
       ORDER BY COALESCE(record_date, payment_date, declared_date, '') DESC, fetched_at DESC
       LIMIT ?
     `).bind(ticker, limit);
     statusQuery = env.DB.prepare(`
       SELECT ticker, sync_status, event_count, fetched_at, error_message, source
-      FROM dividend_sync_status WHERE ticker = ?
+      FROM dividend_sync_status WHERE ticker = ? AND source <> 'MOEX ISS'
     `).bind(ticker);
   } else {
     eventQuery = env.DB.prepare(`
       SELECT event_key, ticker, company_name, isin, record_date, payment_date,
              declared_date, value_per_share, currency, yield_percent,
-             event_status, event_type, source, fetched_at
+             event_status, event_type, event_stage, period_label,
+             source, source_url, source_published_at, fetched_at
       FROM dividend_events
+      WHERE source <> 'MOEX ISS'
       ORDER BY COALESCE(record_date, payment_date, declared_date, '') DESC, ticker ASC
       LIMIT ?
     `).bind(limit);
     statusQuery = env.DB.prepare(`
       SELECT ticker, sync_status, event_count, fetched_at, error_message, source
-      FROM dividend_sync_status ORDER BY ticker ASC
+      FROM dividend_sync_status WHERE source <> 'MOEX ISS' ORDER BY ticker ASC
     `);
   }
 
@@ -435,12 +440,16 @@ async function getDividends(request, env, url) {
       yield_percent: row.yield_percent == null ? null : Number(row.yield_percent),
       event_status: row.event_status || null,
       event_type: row.event_type || null,
+      event_stage: row.event_stage || "unknown",
+      period_label: row.period_label || null,
       source: row.source,
+      source_url: row.source_url || null,
+      source_published_at: row.source_published_at || null,
       fetched_at: row.fetched_at,
     })),
     sync_status: ticker ? (syncStatuses[0] || null) : null,
     sync_statuses: ticker ? undefined : syncStatuses,
-    note: "Это история дивидендных событий, возвращённая MOEX ISS. Дата закрытия реестра не равна фактической дате перечисления; отсутствие записи в ISS не доказывает отсутствие выплат.",
+    note: "Дивиденды загружаются из официальных историй и сообщений эмитентов. Отсутствие записи в одном источнике не доказывает отсутствие выплаты; дата реестра не равна дате перечисления денег.",
   });
 }
 
@@ -564,6 +573,150 @@ async function ingestMoexDividends(request, env) {
     synced_tickers: [...syncs.keys()],
     statuses: [...syncs.values()].map((status) => ({ ticker: status.ticker, status: status.status, event_count: status.eventCount })),
     source: "MOEX ISS",
+    received_at: new Date().toISOString(),
+  });
+}
+
+
+async function ingestCompanyDividends(request, env) {
+  if (!env.DB) return errorResponse(request, "D1 binding DB не подключён к Worker.", 503);
+  if (!env.MOEX_INGEST_TOKEN) return errorResponse(request, "Секрет MOEX_INGEST_TOKEN не настроен в Worker.", 503);
+
+  const authHeader = request.headers.get("Authorization") || "";
+  const suppliedToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
+  if (!constantTimeEqual(suppliedToken, env.MOEX_INGEST_TOKEN)) {
+    return errorResponse(request, "Недействительный токен синхронизации.", 401);
+  }
+
+  const contentLength = Number(request.headers.get("Content-Length") || 0);
+  if (contentLength > 512 * 1024) return errorResponse(request, "Размер пакета дивидендов превышает 512 КБ.", 413);
+
+  let payload;
+  try { payload = await request.json(); } catch {
+    return errorResponse(request, "Тело запроса должно быть корректным JSON.", 400);
+  }
+  if (!payload || !Array.isArray(payload.syncs) || payload.syncs.length < 1 || payload.syncs.length > 10 || !Array.isArray(payload.events) || payload.events.length > 1000) {
+    return errorResponse(request, "Ожидаются массивы syncs (1–10) и events (0–1000).", 400);
+  }
+
+  const allowedHosts = ["sberbank.com", "sberbank.ru", "lukoil.ru", "yandex.ru"];
+  const validDate = (value) => value == null || value === "" || /^\d{4}-\d{2}-\d{2}$/.test(String(value));
+  const validStages = new Set(["recommended", "approved", "paid", "rejected", "unknown"]);
+  const uniqueEvents = new Map();
+
+  for (const item of payload.events) {
+    const eventKey = String(item?.event_key || "").trim();
+    const ticker = String(item?.ticker || "").trim().toUpperCase();
+    const companyName = String(item?.company_name || ticker).trim().slice(0, 120);
+    const rawValue = item?.value_per_share;
+    const value = rawValue == null || rawValue === "" ? null : Number(rawValue);
+    const recordDate = item?.record_date == null || item.record_date === "" ? null : String(item.record_date).slice(0, 10);
+    const paymentDate = item?.payment_date == null || item.payment_date === "" ? null : String(item.payment_date).slice(0, 10);
+    const declaredDate = item?.declared_date == null || item.declared_date === "" ? null : String(item.declared_date).slice(0, 10);
+    const sourcePublishedAt = item?.source_published_at == null || item.source_published_at === "" ? null : String(item.source_published_at).slice(0, 10);
+    const currency = String(item?.currency || "RUB").trim().toUpperCase().slice(0, 10) || "RUB";
+    const eventStage = String(item?.event_stage || "unknown").trim().toLowerCase();
+    const source = String(item?.source || "Официальный сайт эмитента").trim().slice(0, 120);
+    const periodLabel = item?.period_label == null ? null : String(item.period_label).trim().slice(0, 120) || null;
+    const sourceUrl = item?.source_url == null ? null : String(item.source_url).trim().slice(0, 1000);
+
+    if (!/^[A-Z0-9._-]{1,20}$/.test(ticker) || !eventKey || eventKey.length > 200 || !companyName) {
+      return errorResponse(request, "Некорректный ticker, event_key или company_name в событии дивиденда.", 400);
+    }
+    if (![recordDate, paymentDate, declaredDate, sourcePublishedAt].every(validDate)) {
+      return errorResponse(request, `Некорректная дата дивидендного события для ${ticker}.`, 400);
+    }
+    if (value !== null && (!Number.isFinite(value) || value < 0 || value > 1_000_000_000)) {
+      return errorResponse(request, `Некорректная сумма дивиденда для ${ticker}.`, 400);
+    }
+    if (!validStages.has(eventStage)) return errorResponse(request, `Недопустимый статус события для ${ticker}.`, 400);
+    if (sourceUrl) {
+      let parsed;
+      try { parsed = new URL(sourceUrl); } catch { return errorResponse(request, "Некорректная ссылка на первоисточник.", 400); }
+      const host = parsed.hostname.toLowerCase();
+      const allowed = allowedHosts.some((domain) => host === domain || host.endsWith(`.${domain}`));
+      if (parsed.protocol !== "https:" || !allowed) {
+        return errorResponse(request, "Ссылка на источник должна вести на официальный домен поддерживаемого эмитента.", 400);
+      }
+    }
+
+    uniqueEvents.set(eventKey, {
+      eventKey, ticker, companyName,
+      isin: item?.isin == null ? null : String(item.isin).slice(0, 20),
+      recordDate, paymentDate, declaredDate, sourcePublishedAt,
+      value, currency, eventStage, source, sourceUrl, periodLabel,
+      eventStatus: item?.event_status == null ? null : String(item.event_status).slice(0, 160),
+      eventType: item?.event_type == null ? null : String(item.event_type).slice(0, 100),
+    });
+  }
+
+  const syncs = new Map();
+  for (const item of payload.syncs) {
+    const ticker = String(item?.ticker || "").trim().toUpperCase();
+    const status = String(item?.status || "").trim().toLowerCase();
+    const eventCount = Number(item?.event_count || 0);
+    if (!/^[A-Z0-9._-]{1,20}$/.test(ticker) || !["ok", "empty", "error"].includes(status) || !Number.isInteger(eventCount) || eventCount < 0) {
+      return errorResponse(request, "Некорректная запись статуса синхронизации дивидендов.", 400);
+    }
+    syncs.set(ticker, {
+      ticker, status, eventCount,
+      errorMessage: item?.error_message == null ? null : String(item.error_message).slice(0, 500),
+      source: String(item?.source || "Официальный сайт эмитента").trim().slice(0, 120),
+    });
+  }
+
+  const eventStatements = [...uniqueEvents.values()].map((event) => env.DB.prepare(`
+    INSERT INTO dividend_events (
+      event_key, ticker, company_name, isin, record_date, payment_date, declared_date,
+      value_per_share, currency, yield_percent, event_status, event_type,
+      event_stage, period_label, source, source_url, source_published_at, fetched_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    ON CONFLICT(event_key) DO UPDATE SET
+      ticker = excluded.ticker,
+      company_name = excluded.company_name,
+      isin = excluded.isin,
+      record_date = excluded.record_date,
+      payment_date = excluded.payment_date,
+      declared_date = excluded.declared_date,
+      value_per_share = excluded.value_per_share,
+      currency = excluded.currency,
+      event_status = excluded.event_status,
+      event_type = excluded.event_type,
+      event_stage = excluded.event_stage,
+      period_label = excluded.period_label,
+      source = excluded.source,
+      source_url = excluded.source_url,
+      source_published_at = excluded.source_published_at,
+      fetched_at = excluded.fetched_at
+  `).bind(
+    event.eventKey, event.ticker, event.companyName, event.isin, event.recordDate,
+    event.paymentDate, event.declaredDate, event.value, event.currency,
+    event.eventStatus, event.eventType, event.eventStage, event.periodLabel,
+    event.source, event.sourceUrl, event.sourcePublishedAt
+  ));
+
+  for (let offset = 0; offset < eventStatements.length; offset += 50) {
+    await env.DB.batch(eventStatements.slice(offset, offset + 50));
+  }
+
+  const syncStatements = [...syncs.values()].map((status) => env.DB.prepare(`
+    INSERT INTO dividend_sync_status (ticker, sync_status, event_count, fetched_at, error_message, source)
+    VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?)
+    ON CONFLICT(ticker) DO UPDATE SET
+      sync_status = excluded.sync_status,
+      event_count = excluded.event_count,
+      fetched_at = excluded.fetched_at,
+      error_message = excluded.error_message,
+      source = excluded.source
+  `).bind(status.ticker, status.status, status.eventCount, status.errorMessage, status.source));
+  if (syncStatements.length) await env.DB.batch(syncStatements);
+
+  return jsonResponse(request, {
+    ok: true,
+    saved_events: uniqueEvents.size,
+    synced_tickers: [...syncs.keys()],
+    statuses: [...syncs.values()].map((status) => ({ ticker: status.ticker, status: status.status, event_count: status.eventCount, source: status.source })),
+    source: "Official issuer sites",
     received_at: new Date().toISOString(),
   });
 }
@@ -1222,6 +1375,11 @@ export default {
         return await ingestMoexDividends(request, env);
       }
 
+      if (url.pathname === "/api/internal/company-dividends") {
+        if (method !== "POST") return errorResponse(request, "Для этого маршрута требуется POST.", 405);
+        return await ingestCompanyDividends(request, env);
+      }
+
       if (method !== "GET") {
         return errorResponse(request, "Метод не поддерживается.", 405);
       }
@@ -1230,7 +1388,7 @@ export default {
         return jsonResponse(request, {
           ok: true,
           service: "MOEX Paper Portfolio API",
-          version: "0.6.0",
+          version: "0.7.0",
           endpoints: [
             "/api/health",
             "/api/portfolio",
@@ -1240,7 +1398,8 @@ export default {
             "/api/quote?ticker=SBER",
             "/api/dividends?ticker=SBER",
             "POST /api/internal/moex-snapshot (protected)",
-            "POST /api/internal/moex-dividends (protected)",
+            "POST /api/internal/moex-dividends (legacy protected)",
+            "POST /api/internal/company-dividends (official issuer sources; protected)",
             "POST /api/telegram/webhook (Telegram secret protected)",
           ],
         });

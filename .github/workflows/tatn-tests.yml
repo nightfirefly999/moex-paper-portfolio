@@ -5,8 +5,8 @@ on:
     branches:
       - main
     paths:
-      - 'scripts/sync_company_dividends.py'
-      - 'tests/test_tatneft_dividends_v012.py'
+      - 'scripts/**'
+      - 'tests/**'
       - '.github/workflows/tatn-tests.yml'
   workflow_dispatch:
 
@@ -14,9 +14,10 @@ permissions:
   contents: read
 
 jobs:
-  tatn-unit-tests:
-    name: Run TATN dividend unit tests
+  python-unit-tests:
+    name: Run full Python test suite
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -26,8 +27,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install parser dependencies
-        run: python -m pip install --upgrade beautifulsoup4 lxml
+      - name: Install HTML parser dependencies
+        run: python -m pip install --disable-pip-version-check beautifulsoup4 lxml
 
-      - name: Run TATN tests
-        run: python -m unittest discover -s tests -p 'test_tatneft_dividends_v012.py' -v
+      - name: Run all unit tests
+        run: python -m unittest discover -s tests -v

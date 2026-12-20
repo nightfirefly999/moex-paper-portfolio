@@ -1,4 +1,4 @@
-name: Diagnose MOEX dividend coverage v0.3
+name: Diagnose MOEX dividend endpoints v0.4
 
 on:
   workflow_dispatch:
@@ -49,7 +49,7 @@ jobs:
           install_cert russian_trusted_sub_ca_2024.cer russian-trusted-sub-ca-2024.crt
           sudo update-ca-certificates
 
-      - name: Compare legacy security dividend endpoints and official corporate-actions endpoint
+      - name: Inspect dividend endpoint response formats
         env:
           TICKERS: ${{ inputs.tickers || 'SBER,GAZP,LKOH,YDEX,TATN' }}
         shell: bash
@@ -60,170 +60,111 @@ jobs:
           import xml.etree.ElementTree as ET
 
           BASE = "https://iss.moex.com/iss"
-          context = ssl.create_default_context()
+          CTX = ssl.create_default_context()
 
-          def get_bytes(path, attempts=3):
+          def fetch(path, attempts=2):
               url = BASE + path
               req = urllib.request.Request(url, headers={
                   "Accept": "application/json, application/xml;q=0.9, */*;q=0.8",
-                  "User-Agent": "MOEX-Paper-Portfolio-dividend-diagnostic/0.3"
+                  "User-Agent": "MOEX-Paper-Portfolio-dividend-diagnostic/0.4"
               })
               last = None
               for attempt in range(1, attempts + 1):
                   try:
-                      with urllib.request.urlopen(req, timeout=25, context=context) as resp:
-                          return resp.status, resp.headers.get("Content-Type", ""), resp.geturl(), resp.read()
-                  except urllib.error.HTTPError as exc:
-                      last = exc
-                      if exc.code not in {429, 500, 502, 503, 504} or attempt == attempts:
-                          raise
-                  except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as exc:
-                      last = exc
+                      with urllib.request.urlopen(req, timeout=25, context=CTX) as r:
+                          raw = r.read()
+                          return r.status, r.headers.get("Content-Type", ""), r.geturl(), raw
+                  except urllib.error.HTTPError as e:
+                      last = e
+                      if e.code not in {429, 500, 502, 503, 504} or attempt == attempts:
+                          return e.code, e.headers.get("Content-Type", ""), e.geturl(), e.read()
+                  except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as e:
+                      last = e
                       if attempt == attempts:
                           raise
-                  delay = 2 ** attempt
-                  print(f"  retry {attempt}/{attempts} in {delay}s: {type(last).__name__}: {last}")
-                  time.sleep(delay)
-              raise last or RuntimeError("MOEX ISS request failed")
+                  wait = attempt * 2
+                  print(f"  retry {attempt}/{attempts} in {wait}s: {type(last).__name__}: {last}")
+                  time.sleep(wait)
+              raise last or RuntimeError("request failed")
 
-          def json_blocks(payload):
-              """Normalize compact dict and extended list/block forms without dropping blocks."""
-              blocks = {}
-              if isinstance(payload, dict):
-                  for key, value in payload.items():
-                      if isinstance(value, (dict, list)):
-                          blocks[str(key)] = value
-                  return blocks
-              if isinstance(payload, list):
-                  for item in payload:
-                      if not isinstance(item, dict):
-                          continue
-                      block_id = item.get("id") or item.get("block")
-                      if block_id:
-                          blocks[str(block_id)] = item
-                          continue
-                      # Some extended responses wrap all named blocks in a dict.
-                      for key, value in item.items():
-                          if isinstance(value, (dict, list)):
-                              blocks[str(key)] = value
-                  return blocks
-              return blocks
-
-          def block_rows(block):
-              if isinstance(block, dict):
-                  cols = block.get("columns") or []
-                  data = block.get("data") or []
-                  if data and isinstance(data[0], dict):
-                      return [{str(k).lower(): v for k, v in row.items()} for row in data if isinstance(row, dict)], cols
-                  return [
-                      {str(k).lower(): v for k, v in zip(cols, row)}
-                      for row in data if isinstance(row, (list, tuple))
-                  ], cols
-              if isinstance(block, list):
-                  if block and isinstance(block[0], dict):
-                      return [{str(k).lower(): v for k, v in row.items()} for row in block if isinstance(row, dict)], list(block[0].keys())
-                  return [], []
-              return [], []
-
-          def xml_blocks(raw):
-              root = ET.fromstring(raw)
-              result = {}
-              for data_node in root.findall("./data"):
-                  block_id = data_node.attrib.get("id", "unknown")
-                  cols = [c.attrib.get("name", "") for c in data_node.findall("./metadata/columns/column")]
-                  rows = []
-                  for node in data_node.findall("./rows/row"):
-                      rows.append({str(k).lower(): v for k, v in node.attrib.items()})
-                  result[block_id] = (rows, cols)
-              return result
-
-          def print_json_inspection(label, path, ticker=None, isin=None):
+          def inspect_json(label, path):
               try:
-                  status, ctype, final_url, raw = get_bytes(path)
-                  payload = json.loads(raw.decode("utf-8"))
-                  blocks = json_blocks(payload)
-                  print(f"{label}: HTTP={status}; content_type={ctype}; payload={type(payload).__name__}; blocks={list(blocks.keys())}")
-                  total = 0
-                  for name, block in blocks.items():
-                      rows, cols = block_rows(block)
-                      print(f"  block={name}; rows={len(rows)}; columns={cols[:30]}")
-                      if name.lower() in {"dividends", "dividend", "events", "corporate_actions", "corp_actions"} and rows:
-                          filtered = []
-                          for row in rows:
-                              row_ticker = str(row.get("secid") or row.get("ticker") or row.get("security") or "").upper()
-                              row_isin = str(row.get("isin") or "").upper()
-                              if (ticker and row_ticker == ticker.upper()) or (isin and row_isin == isin.upper()) or not ticker:
-                                  filtered.append(row)
-                          samples = filtered[:3] if filtered else rows[:2]
-                          total += len(rows)
-                          print("  sample=" + json.dumps(samples, ensure_ascii=False, default=str)[:2500])
+                  status, ctype, final_url, raw = fetch(path)
+                  text = raw.decode("utf-8", "replace")
+                  print(f"{label}: HTTP={status}; content_type={ctype}; bytes={len(raw)}; final_url={final_url}")
+                  if not raw.strip():
+                      print("  EMPTY BODY")
+                      return
+                  try:
+                      payload = json.loads(text)
+                  except Exception as e:
+                      print(f"  JSON parse failed: {type(e).__name__}: {e}; body_preview={text[:700]!r}")
+                      return
+                  print(f"  payload_type={type(payload).__name__}")
+                  if isinstance(payload, dict):
+                      print(f"  top_level_keys={list(payload.keys())}")
+                      blocks = {k:v for k,v in payload.items() if isinstance(v, dict) and ("columns" in v or "data" in v)}
+                  elif isinstance(payload, list):
+                      print(f"  list_items={len(payload)}")
+                      blocks = {}
+                      for item in payload:
+                          if isinstance(item, dict):
+                              block_id = item.get("id") or item.get("block") or item.get("name")
+                              if block_id:
+                                  blocks[str(block_id)] = item
+                  else:
+                      blocks = {}
+                  for block_name, block in blocks.items():
+                      cols = block.get("columns") or [] if isinstance(block, dict) else []
+                      rows = block.get("data") or [] if isinstance(block, dict) else []
+                      print(f"  block={block_name}; rows={len(rows)}; columns={cols}")
+                      if str(block_name).lower() == "dividends" and rows:
+                          print("  DIVIDEND_SAMPLE=" + json.dumps(rows[:5], ensure_ascii=False)[:3000])
                   if not blocks:
-                      print("  raw_preview=" + raw[:1200].decode("utf-8", "replace"))
-                  return blocks
-              except Exception as exc:
-                  print(f"{label}: ERROR {type(exc).__name__}: {exc}")
-                  return {}
+                      print(f"  body_preview={text[:1200]!r}")
+              except Exception as e:
+                  print(f"{label}: REQUEST ERROR {type(e).__name__}: {e}")
 
-          def print_xml_inspection(label, path):
+          def inspect_xml(label, path):
               try:
-                  status, ctype, final_url, raw = get_bytes(path)
-                  blocks = xml_blocks(raw)
-                  print(f"{label}: HTTP={status}; content_type={ctype}; XML blocks={list(blocks.keys())}")
-                  for name, (rows, cols) in blocks.items():
-                      print(f"  block={name}; rows={len(rows)}; columns={cols[:30]}")
-                      if name.lower() == "dividends" and rows:
-                          print("  sample=" + json.dumps(rows[:3], ensure_ascii=False, default=str)[:2500])
-              except Exception as exc:
-                  print(f"{label}: ERROR {type(exc).__name__}: {exc}")
+                  status, ctype, final_url, raw = fetch(path)
+                  print(f"{label}: HTTP={status}; content_type={ctype}; bytes={len(raw)}")
+                  if not raw.strip():
+                      print("  EMPTY BODY")
+                      return
+                  root = ET.fromstring(raw)
+                  found_divs = 0
+                  for node in root.findall("./data"):
+                      block = node.attrib.get("id", "unknown")
+                      cols = [c.attrib.get("name", "") for c in node.findall("./metadata/columns/column")]
+                      rows = [r.attrib for r in node.findall("./rows/row")]
+                      print(f"  block={block}; rows={len(rows)}; columns={cols}")
+                      if block.lower() == "dividends":
+                          found_divs += len(rows)
+                          if rows:
+                              print("  DIVIDEND_SAMPLE=" + json.dumps(rows[:5], ensure_ascii=False)[:3000])
+                  print(f"  total_dividend_rows={found_divs}")
+              except Exception as e:
+                  print(f"{label}: XML/request ERROR {type(e).__name__}: {e}")
 
-          tickers = []
-          for raw in os.environ.get("TICKERS", "SBER,GAZP,LKOH,YDEX,TATN").split(","):
-              t = raw.strip().upper()
+          tickers=[]
+          for item in os.environ.get("TICKERS", "SBER,GAZP,LKOH,YDEX,TATN").split(","):
+              t=item.strip().upper()
               if t and t not in tickers:
                   tickers.append(t)
           if not tickers:
               raise SystemExit("No tickers supplied")
 
-          print("=== OFFICIAL MOEX CCI DIVIDENDS COLLECTION ===")
-          print_json_inspection(
-              "CCI dividends collection",
-              "/cci/corp-actions/dividends.json?" + urllib.parse.urlencode({"iss.meta": "off", "start": 0})
-          )
+          print("=== CCI COLLECTION: documented path without suffix ===")
+          inspect_json("CCI collection default", "/cci/corp-actions/dividends")
+          print("=== CCI COLLECTION: explicit JSON suffix ===")
+          inspect_json("CCI collection .json", "/cci/corp-actions/dividends.json?iss.meta=off")
 
           for ticker in tickers:
               print(f"\n=== {ticker} ===")
-              try:
-                  finder_path = "/securities.json?" + urllib.parse.urlencode({"q": ticker, "iss.meta": "off"})
-                  finder_blocks = print_json_inspection(f"security finder {ticker}", finder_path, ticker=ticker)
-                  finder_rows, _ = block_rows(finder_blocks.get("securities"))
-                  exact = [r for r in finder_rows if str(r.get("secid", "")).upper() == ticker]
-                  selected = exact[0] if exact else (finder_rows[0] if finder_rows else {})
-                  isin = str(selected.get("isin") or "").strip().upper()
-                  print(f"matched SECID={selected.get('secid')}; ISIN={isin or 'not found'}")
-
-                  candidates = {ticker}
-                  if isin:
-                      alias_path = "/securities.json?" + urllib.parse.urlencode({"q": isin, "iss.meta": "off"})
-                      alias_blocks = print_json_inspection(f"ISIN search {ticker}", alias_path, ticker=ticker, isin=isin)
-                      alias_rows, _ = block_rows(alias_blocks.get("securities"))
-                      for row in alias_rows:
-                          secid = str(row.get("secid") or "").strip().upper()
-                          row_isin = str(row.get("isin") or "").strip().upper()
-                          if secid and (not row_isin or row_isin == isin):
-                              candidates.add(secid)
-                  print("candidate SECIDs=" + ", ".join(sorted(candidates)))
-
-                  total_legacy_rows = 0
-                  for candidate in sorted(candidates)[:15]:
-                      encoded = urllib.parse.quote(candidate, safe="")
-                      # Compact JSON is the canonical/simple layout; do not request extended here.
-                      compact_path = f"/securities/{encoded}/dividends.json?iss.meta=off"
-                      blocks = print_json_inspection(f"legacy compact dividends {candidate}", compact_path, ticker=ticker, isin=isin)
-                      div_rows, div_cols = block_rows(blocks.get("dividends"))
-                      total_legacy_rows += len(div_rows)
-                      # Also inspect XML, whose data-block structure is explicit.
-                      print_xml_inspection(f"legacy XML dividends {candidate}", f"/securities/{encoded}/dividends.xml?iss.meta=off")
-                  print(f"SUMMARY {ticker}: {total_legacy_rows} legacy compact dividend row(s) across candidates")
-              except Exception as exc:
-                  print(f"TICKER DIAGNOSTIC ERROR {ticker}: {type(exc).__name__}: {exc}")
+              enc = urllib.parse.quote(ticker, safe="")
+              inspect_json(f"{ticker} compact default", f"/securities/{enc}/dividends.json")
+              inspect_json(f"{ticker} compact dividends-only", f"/securities/{enc}/dividends.json?iss.only=dividends&iss.meta=off")
+              inspect_json(f"{ticker} extended JSON", f"/securities/{enc}/dividends.json?iss.json=extended")
+              inspect_xml(f"{ticker} XML dividends-only", f"/securities/{enc}/dividends.xml?iss.only=dividends")
           PY

@@ -46,6 +46,18 @@ ISSUERS: dict[str, dict[str, str]] = {
         "url": "https://ir.yandex.ru/dividends",
         "source": "Яндекс — официальный сайт для инвесторов",
     },
+    "GAZP": {
+        "name": "Газпром",
+        "isin": "RU0007661625",
+        "url": "https://e-disclosure.azipi.ru/messages/4559168/",
+        "source": "Газпром — сообщение эмитента в системе раскрытия информации",
+    },
+    "TATN": {
+        "name": "Татнефть",
+        "isin": "RU0009033591",
+        "url": "https://e-disclosure.ru/portal/event.aspx?EventId=GbymqlC2rUG51FKt-CUNUeA-B-B",
+        "source": "Татнефть — сообщения эмитента в системе раскрытия информации",
+    },
 }
 
 # Official company notices used only where they state a dated confirmation.
@@ -182,13 +194,15 @@ def parse_date(value: Any) -> str | None:
 
 def get_page(url: str, attempts: int = 3) -> str:
     host = urlparse(url).hostname or ""
-    if not (host == "sberbank.com" or host.endswith(".sberbank.com")
-            or host == "lukoil.ru" or host.endswith(".lukoil.ru")
-            or host == "yandex.ru" or host.endswith(".yandex.ru")):
-        raise ValueError(f"Refusing non-issuer URL: {url}")
+    allowed_hosts = (
+        "sberbank.com", "lukoil.ru", "yandex.ru", "gazprom.ru", "tatneft.ru",
+        "e-disclosure.ru", "e-disclosure.azipi.ru",
+    )
+    if not any(host == domain or host.endswith("." + domain) for domain in allowed_hosts):
+        raise ValueError(f"Refusing non-approved issuer/disclosure URL: {url}")
 
     request = urllib.request.Request(url, headers={
-        "User-Agent": "MOEX-Paper-Portfolio/0.9 (educational dividend-history sync)",
+        "User-Agent": "MOEX-Paper-Portfolio/0.11 (educational dividend-history sync)",
         "Accept": "text/html,application/xhtml+xml",
         "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.7",
     })
@@ -225,7 +239,7 @@ def table_rows(soup: BeautifulSoup):
 def make_event(
     ticker: str,
     period_label: str,
-    value: float,
+    value: float | None,
     *,
     source_url: str,
     source: str,
@@ -235,9 +249,10 @@ def make_event(
     event_stage: str = "approved",
     event_status: str | None = None,
     source_published_at: str | None = None,
+    event_type: str = "ordinary_share",
 ) -> dict[str, Any]:
     period = clean_text(period_label)
-    identity = f"issuer-history|{ticker}|ordinary|{period.lower()}"
+    identity = f"issuer-history|{ticker}|{event_type}|{period.lower()}"
     event_key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     issuer = ISSUERS[ticker]
     return {
@@ -255,8 +270,10 @@ def make_event(
             "recommended": "Рекомендовано советом директоров",
             "approved": "Утверждено / указано в официальной истории",
             "paid": "Выплата подтверждена эмитентом",
+            "partially_paid": "Эмитент подтвердил частичное исполнение выплаты",
+            "not_declared": "Дивиденды не объявлены",
         }.get(event_stage, "Статус не установлен"),
-        "event_type": "ordinary_share",
+        "event_type": event_type,
         "event_stage": event_stage,
         "period_label": period,
         "source": source,
@@ -484,7 +501,121 @@ def parse_yandex(html: str) -> list[dict[str, Any]]:
     return list(unique.values())
 
 
-PARSERS = {"SBER": parse_sber, "LKOH": parse_lukoil, "YDEX": parse_yandex}
+
+# Public issuer-disclosure notices. These URLs contain messages submitted by the
+# issuer; dates and values below are parsed from the notice text at run time.
+GAZPROM_2025_NOTICE = "https://e-disclosure.azipi.ru/messages/4559168/"
+TATNEFT_2025_PAID_NOTICE = "https://e-disclosure.azipi.ru/messages/4578415/"
+TATNEFT_6M26_PAID_NOTICE = "https://e-disclosure.ru/portal/event.aspx?EventId=GbymqlC2rUG51FKt-CUNUeA-B-B"
+TATNEFT_9M26_RECOMMENDATION = "https://e-disclosure.ru/portal/event.aspx?EventId=mr4S0p7TCkKn9EuudySIEg-B-B"
+
+
+def _document_text(html: str) -> str:
+    soup = BeautifulSoup(html, "lxml")
+    return clean_text(soup.get_text(" ", strip=True))
+
+
+def parse_gazprom(html: str) -> list[dict[str, Any]]:
+    """Represent the issuer's 2025 no-dividend resolution as a decision, not a zero payout."""
+    text = _document_text(html).lower()
+    required = ("газпром", "2025", "не объявлять и не выплачивать")
+    if not all(token in text for token in required):
+        raise RuntimeError("Gazprom disclosure page did not contain the expected 2025 no-dividend resolution")
+    event = make_event(
+        "GAZP", "2025 год — дивиденды не объявлены", None,
+        source_url=GAZPROM_2025_NOTICE,
+        source=ISSUERS["GAZP"]["source"],
+        declared_date="2026-06-26",
+        event_stage="not_declared",
+        event_type="no_dividend_decision",
+        event_status="Годовое собрание 26.06.2026 решило не объявлять и не выплачивать дивиденды по итогам 2025 года",
+        source_published_at="2026-06-29",
+    )
+    return [event]
+
+
+def parse_tatneft_notices(pages: dict[str, str]) -> list[dict[str, Any]]:
+    """Parse ordinary-share notices only; TATNP preferred shares are intentionally excluded."""
+    events: list[dict[str, Any]] = []
+
+    page = pages.get(TATNEFT_2025_PAID_NOTICE)
+    if not page:
+        raise RuntimeError("Tatneft 2025 paid-income notice is missing")
+    if page:
+        text = _document_text(page).lower()
+        if all(token in text for token in ("ru0009033591", "2025 год", "11 рублей 61 копейка", "15.07.2026", "98,9 %")):
+            # The issuer reported 98.9% execution for registered holders by 19.08.2026.
+            events.append(make_event(
+                "TATN", "2025 год — итоговая доплата",
+                11.61,
+                source_url=TATNEFT_2025_PAID_NOTICE,
+                source=ISSUERS["TATN"]["source"],
+                record_date="2026-07-15",
+                payment_date=None,
+                event_stage="partially_paid",
+                event_status=(
+                    "Эмитент сообщил об исполнении 98,9% обязанности по выплате владельцам, "
+                    "зарегистрированным в реестре; часть выплат задержана из-за отсутствия актуальных реквизитов"
+                ),
+                source_published_at="2026-08-19",
+            ))
+        else:
+            raise RuntimeError("Tatneft 2025 paid-income notice did not match ordinary-share fields")
+
+    page = pages.get(TATNEFT_6M26_PAID_NOTICE)
+    if not page:
+        raise RuntimeError("Tatneft 6M26 paid-income notice is missing")
+    if page:
+        text = _document_text(page).lower()
+        if all(token in text for token in ("ru0009033591", "6 месяцев 2026 года", "32 рубля 88 копеек", "13.10.2026", "27.10.2026")):
+            events.append(make_event(
+                "TATN", "6 месяцев 2026 года",
+                32.88,
+                source_url=TATNEFT_6M26_PAID_NOTICE,
+                source=ISSUERS["TATN"]["source"],
+                record_date="2026-10-13",
+                payment_date=None,
+                event_stage="partially_paid",
+                event_status=(
+                    "Эмитент сообщил об исполнении 100% обязательств перед номинальными держателями; "
+                    "сообщение не подтверждает индивидуальное получение каждым акционером. "
+                    "27.10.2026 — дата исполнения обязательства, а не обязательно дата зачисления"
+                ),
+                source_published_at="2026-10-27",
+            ))
+        else:
+            raise RuntimeError("Tatneft 6M26 paid-income notice did not match ordinary-share fields")
+
+    page = pages.get(TATNEFT_9M26_RECOMMENDATION)
+    if not page:
+        raise RuntimeError("Tatneft 9M26 recommendation notice is missing")
+    if page:
+        text = _document_text(page).lower()
+        if all(token in text for token in ("9 месяцев 2026 года", "31 рубль 44 копейки", "10 января 2027")):
+            events.append(make_event(
+                "TATN", "9 месяцев 2026 года — дополнительный дивиденд",
+                31.44,
+                source_url=TATNEFT_9M26_RECOMMENDATION,
+                source=ISSUERS["TATN"]["source"],
+                record_date="2027-01-10",
+                declared_date="2026-11-20",
+                event_stage="recommended",
+                event_status=(
+                    "Совет директоров рекомендовал дополнительный дивиденд 31,44 ₽; "
+                    "общая сумма 64,32 ₽ включает ранее объявленные 32,88 ₽ за 6 месяцев"
+                ),
+                source_published_at="2026-11-23",
+            ))
+        else:
+            raise RuntimeError("Tatneft 9M26 recommendation did not match the ordinary-share fields")
+
+    if not events:
+        raise RuntimeError("No verified ordinary-share Tatneft notices were parsed")
+    unique = {event["event_key"]: event for event in events}
+    return list(unique.values())
+
+
+PARSERS = {"SBER": parse_sber, "LKOH": parse_lukoil, "YDEX": parse_yandex, "GAZP": parse_gazprom}
 
 
 def main() -> int:
@@ -492,10 +623,11 @@ def main() -> int:
         print("Missing GitHub Actions secrets: MOEX_WORKER_URL and/or MOEX_INGEST_TOKEN")
         return 2
 
-    raw_tickers = os.environ.get("TICKERS", "SBER,LKOH,YDEX")
+    raw_tickers = os.environ.get("TICKERS", "SBER,LKOH,YDEX,GAZP,TATN")
     tickers = list(dict.fromkeys(item.strip().upper() for item in raw_tickers.split(",") if item.strip()))
-    if not tickers or len(tickers) > 10 or any(ticker not in PARSERS for ticker in tickers):
-        print("TICKERS must contain one or more of: SBER,LKOH,YDEX")
+    supported = set(PARSERS) | {"TATN"}
+    if not tickers or len(tickers) > 10 or any(ticker not in supported for ticker in tickers):
+        print("TICKERS must contain one or more of: SBER,LKOH,YDEX,GAZP,TATN")
         return 2
 
     all_events: list[dict[str, Any]] = []
@@ -506,8 +638,14 @@ def main() -> int:
         issuer = ISSUERS[ticker]
         print(f"\n=== {ticker}: {issuer['source']} ===")
         try:
-            html = get_page(issuer["url"])
-            events = PARSERS[ticker](html)
+            if ticker == "TATN":
+                pages: dict[str, str] = {}
+                for notice_url in (TATNEFT_2025_PAID_NOTICE, TATNEFT_6M26_PAID_NOTICE, TATNEFT_9M26_RECOMMENDATION):
+                    pages[notice_url] = get_page(notice_url)
+                events = parse_tatneft_notices(pages)
+            else:
+                html = get_page(issuer["url"])
+                events = PARSERS[ticker](html)
             all_events.extend(events)
             syncs.append({
                 "ticker": ticker,
@@ -515,7 +653,7 @@ def main() -> int:
                 "event_count": len(events),
                 "source": issuer["source"],
             })
-            print(f"Extracted {len(events)} event(s) from {issuer['url']}")
+            print(f"Extracted {len(events)} event(s) from official source(s) for {ticker}")
             for event in events[:5]:
                 print(f"  {event['period_label']}: {event['value_per_share']} RUB; stage={event['event_stage']}; record={event['record_date'] or 'not published'}")
         except Exception as exc:
@@ -536,7 +674,7 @@ def main() -> int:
         "Authorization": "Bearer " + INGEST_TOKEN,
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "MOEX-Paper-Portfolio-company-dividend-sync/0.9",
+        "User-Agent": "MOEX-Paper-Portfolio-company-dividend-sync/0.11",
     })
     try:
         with urllib.request.urlopen(request, timeout=35) as response:

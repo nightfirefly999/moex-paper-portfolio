@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tickers:
-        description: "One or more supported tickers (SBER,LKOH,YDEX)"
+        description: "One or more supported tickers (SBER,LKOH,YDEX,GAZP,TATN)"
         required: true
-        default: "SBER,LKOH,YDEX"
+        default: "SBER,LKOH,YDEX,GAZP,TATN"
   schedule:
     # Company dividend tables change infrequently; refresh once daily.
     - cron: "30 5 * * *"
@@ -83,5 +83,5 @@ jobs:
         env:
           WORKER_URL: ${{ secrets.MOEX_WORKER_URL }}
           INGEST_TOKEN: ${{ secrets.MOEX_INGEST_TOKEN }}
-          TICKERS: ${{ github.event.inputs.tickers || 'SBER,LKOH,YDEX' }}
+          TICKERS: ${{ github.event.inputs.tickers || 'SBER,LKOH,YDEX,GAZP,TATN' }}
         run: python scripts/sync_company_dividends.py

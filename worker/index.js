@@ -599,9 +599,9 @@ async function ingestCompanyDividends(request, env) {
     return errorResponse(request, "Ожидаются массивы syncs (1–10) и events (0–1000).", 400);
   }
 
-  const allowedHosts = ["sberbank.com", "sberbank.ru", "lukoil.ru", "yandex.ru"];
+  const allowedHosts = ["sberbank.com", "sberbank.ru", "lukoil.ru", "yandex.ru", "gazprom.ru", "tatneft.ru", "e-disclosure.ru", "e-disclosure.azipi.ru"];
   const validDate = (value) => value == null || value === "" || /^\d{4}-\d{2}-\d{2}$/.test(String(value));
-  const validStages = new Set(["recommended", "approved", "paid", "rejected", "unknown"]);
+  const validStages = new Set(["recommended", "approved", "paid", "partially_paid", "not_declared", "rejected", "unknown"]);
   const uniqueEvents = new Map();
 
   for (const item of payload.events) {

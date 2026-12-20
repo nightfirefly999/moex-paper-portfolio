@@ -192,65 +192,106 @@ def make_event(
     }
 
 
+def _sber_row_cells(row) -> list[str]:
+    """Extract cells from either semantic HTML tables or ARIA-based grids."""
+    cells = row.find_all(["td", "th"], recursive=True)
+    if cells:
+        return [clean_text(cell.get_text(" ", strip=True)) for cell in cells]
+    aria_cells = row.find_all(attrs={"role": re.compile(r"^(?:cell|gridcell|columnheader)$", re.I)})
+    if aria_cells:
+        return [clean_text(cell.get_text(" ", strip=True)) for cell in aria_cells]
+    return []
+
+
+def _sber_events_from_cells(rows: list[list[str]]) -> list[dict[str, Any]]:
+    """Sber's official table has 10 columns; ordinary-share payment/share is column 6."""
+    events: list[dict[str, Any]] = []
+    for cells in rows:
+        if len(cells) < 6:
+            continue
+        # Header rows and unrelated content are rejected by requiring a year, period,
+        # an explicit register date, and a positive per-share amount.
+        payment_year = clean_text(cells[0])
+        period_label = clean_text(cells[1]) if len(cells) > 1 else ""
+        record_raw = clean_text(cells[2]) if len(cells) > 2 else ""
+        record_date = parse_date(record_raw)
+        amount = parse_number(cells[5]) if len(cells) > 5 else None
+        if not re.fullmatch(r"20\d{2}", payment_year):
+            continue
+        if not re.fullmatch(r"20\d{2}", period_label):
+            continue
+        if not record_date or amount is None or amount <= 0:
+            continue
+
+        stage = "approved"
+        source_url = ISSUERS["SBER"]["url"]
+        declared_date = None
+        status = "Официальная таблица Сбербанка: год выплаты и дата реестра указаны эмитентом"
+        if period_label == "2025":
+            stage = "paid"
+            source_url = SBER_2025_PAID_NOTICE
+            declared_date = "2026-06-30"
+            status = "Сбербанк сообщил о завершении выплаты; сообщение опубликовано 24.08.2026"
+        elif int(payment_year) <= date.today().year:
+            # The issuer's first column is explicitly named "Year of payment".
+            stage = "paid"
+        events.append(make_event(
+            "SBER", period_label, amount, source_url=source_url,
+            source=ISSUERS["SBER"]["source"], record_date=record_date,
+            declared_date=declared_date, event_stage=stage, event_status=status,
+            source_published_at="2026-08-24" if period_label == "2025" else None,
+        ))
+    return events
+
+
 def parse_sber(html: str) -> list[dict[str, Any]]:
     soup = BeautifulSoup(html, "lxml")
-    candidates = []
+    rows: list[list[str]] = []
+
+    # First choice: standard HTML table markup. Do not rely on exact English/Russian
+    # column captions because the issuer localizes the same page.
     for table in soup.find_all("table"):
-        text = clean_text(table.get_text(" ", strip=True)).lower()
-        if (("payment per share" in text and "for the year" in text)
-                or ("выплата на одну акцию" in text and "за год" in text)
-                or ("дивиденд на одну акцию" in text and "дата" in text)):
-            candidates.append(table)
-
-    events: list[dict[str, Any]] = []
-    for table in candidates:
+        table_text = clean_text(table.get_text(" ", strip=True)).lower()
+        has_sber_headers = (
+            ("for the year" in table_text or "за год" in table_text or "год выплаты" in table_text)
+            and ("payment per share" in table_text or "на одну акцию" in table_text or "на 1 акцию" in table_text)
+        )
+        if not has_sber_headers:
+            continue
         for row in table.find_all("tr"):
-            cells = [clean_text(cell.get_text(" ", strip=True))
-                     for cell in row.find_all(["td", "th"], recursive=False)]
-            if len(cells) >= 10:
-                period_label, record_raw, value_raw = cells[1], cells[2], cells[5]
-            elif len(cells) >= 6:
-                period_label = cells[1] if len(cells) > 1 else cells[0]
-                date_index = next((i for i, cell in enumerate(cells) if parse_date(cell)), None)
-                record_raw = cells[date_index] if date_index is not None else ""
-                # With reduced columns, use the first numeric value after the record-date cell
-                # that plausibly represents a per-share amount, not the aggregate total.
-                value_candidates = [parse_number(cell) for cell in cells[(date_index or 1) + 1:]]
-                value_candidates = [x for x in value_candidates if x is not None and 0 < x <= 10000]
-                value_raw = value_candidates[-2] if len(value_candidates) >= 2 else (value_candidates[-1] if value_candidates else None)
-            else:
-                continue
+            cells = _sber_row_cells(row)
+            if cells:
+                rows.append(cells)
 
-            amount = parse_number(value_raw)
-            record_date = parse_date(record_raw)
-            period_label = clean_text(period_label)
-            if not amount or not period_label or period_label.lower() in {"for the year", "за год"}:
-                continue
-            if not record_date:
-                continue
+    # Some Sber page builds expose the same table as an ARIA grid instead of <table>.
+    if not rows:
+        for row in soup.find_all(attrs={"role": re.compile(r"^row$", re.I)}):
+            cells = _sber_row_cells(row)
+            if cells:
+                rows.append(cells)
 
-            stage = "approved"
-            source_url = ISSUERS["SBER"]["url"]
-            declared_date = None
-            payment_date = None
-            status = None
-            if re.search(r"2025", period_label):
-                stage = "paid"
-                source_url = SBER_2025_PAID_NOTICE
-                declared_date = "2026-06-30"
-                payment_date = None
-                status = "Сбербанк сообщил о завершении выплаты; сообщение опубликовано 24.08.2026"
-            events.append(make_event(
-                "SBER", period_label, amount, source_url=source_url,
-                source=ISSUERS["SBER"]["source"], record_date=record_date,
-                declared_date=declared_date, payment_date=payment_date,
-                event_stage=stage, event_status=status,
-                source_published_at="2026-08-24" if stage == "paid" else None,
-            ))
+    events = _sber_events_from_cells(rows)
 
-    # Prevent silent data loss on issuer page layout changes.
+    # Last-resort support for issuer builds where cell values are rendered as separate
+    # div/span text nodes without <table> or ARIA roles. The official 10-column order is
+    # preserved, and all candidate rows still require a valid year, record date and amount.
     if not events:
-        raise RuntimeError("Sber dividend table was not recognized; no events extracted")
+        text_nodes = [clean_text(item) for item in soup.stripped_strings]
+        for index in range(max(0, len(text_nodes) - 9)):
+            window = text_nodes[index:index + 10]
+            if (re.fullmatch(r"20\d{2}", window[0])
+                    and re.fullmatch(r"20\d{2}", window[1])
+                    and (parse_date(window[2]) or window[2] in {"—", "–", "-"})):
+                rows.append(window)
+        events = _sber_events_from_cells(rows)
+
+    if not events:
+        table_count = len(soup.find_all("table"))
+        aria_row_count = len(soup.find_all(attrs={"role": re.compile(r"^row$", re.I)}))
+        raise RuntimeError(
+            "Sber dividend data was not recognized; "
+            f"tables={table_count}, aria_rows={aria_row_count}, text_nodes={len(list(soup.stripped_strings))}"
+        )
     unique = {event["event_key"]: event for event in events}
     return list(unique.values())
 

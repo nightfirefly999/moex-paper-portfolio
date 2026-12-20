@@ -1,0 +1,242 @@
+name: Sync MOEX dividend history to portfolio database
+
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: "Comma-separated MOEX tickers"
+        required: true
+        default: "SBER,GAZP,LKOH,YDEX,TATN"
+  schedule:
+    # Dividend/corporate-action history changes infrequently; refresh daily before the stock session.
+    - cron: "15 5 * * *"
+      timezone: "Europe/Moscow"
+
+concurrency:
+  group: moex-dividends-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync-dividends:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install official Russian NCA certificates for MOEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT_SOURCE="russian_trusted_root_ca.cer"
+          SUB_SOURCE="russian_trusted_sub_ca.cer"
+          SUB_2024_SOURCE="russian_trusted_sub_ca_2024.cer"
+          for file in "$ROOT_SOURCE" "$SUB_SOURCE" "$SUB_2024_SOURCE"; do
+            if [[ ! -s "$file" ]]; then
+              echo "Missing certificate file: $file"
+              exit 1
+            fi
+          done
+          install_cert() {
+            local source_file="$1"
+            local target_file="$2"
+            local temporary_file
+            temporary_file="$(mktemp)"
+            if openssl x509 -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            elif openssl x509 -inform DER -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            else
+              echo "Cannot parse certificate: $source_file"
+              rm -f "$temporary_file"
+              exit 1
+            fi
+            sudo install -m 0644 "$temporary_file" "/usr/local/share/ca-certificates/$target_file"
+            rm -f "$temporary_file"
+          }
+          install_cert "$ROOT_SOURCE" "russian-trusted-root-ca.crt"
+          install_cert "$SUB_SOURCE" "russian-trusted-sub-ca.crt"
+          install_cert "$SUB_2024_SOURCE" "russian-trusted-sub-ca-2024.crt"
+          sudo update-ca-certificates
+
+      - name: Fetch MOEX ISS dividend history and send it to Cloudflare D1
+        env:
+          WORKER_URL: ${{ secrets.MOEX_WORKER_URL }}
+          INGEST_TOKEN: ${{ secrets.MOEX_INGEST_TOKEN }}
+          TICKERS: ${{ github.event.inputs.tickers || 'SBER,GAZP,LKOH,YDEX,TATN' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import socket
+          import ssl
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          worker_url = (os.environ.get("WORKER_URL") or "").strip().rstrip("/")
+          ingest_token = (os.environ.get("INGEST_TOKEN") or "").strip()
+          if not worker_url or not ingest_token:
+              print("Missing GitHub Actions secrets: MOEX_WORKER_URL and/or MOEX_INGEST_TOKEN")
+              sys.exit(1)
+
+          company_names = {
+              "SBER": "Сбербанк", "GAZP": "Газпром", "LKOH": "Лукойл",
+              "YDEX": "Яндекс", "TATN": "Татнефть"
+          }
+          tickers = []
+          for raw in (os.environ.get("TICKERS") or "SBER,GAZP,LKOH,YDEX,TATN").split(","):
+              ticker = raw.strip().upper()
+              if ticker and ticker not in tickers:
+                  if not all(ch.isalnum() or ch in ".-_" for ch in ticker) or len(ticker) > 20:
+                      print(f"Invalid ticker: {ticker}")
+                      sys.exit(1)
+                  tickers.append(ticker)
+          if not tickers or len(tickers) > 30:
+              print("Supply between 1 and 30 tickers")
+              sys.exit(1)
+
+          context = ssl.create_default_context()
+
+          def get_json(url, attempts=3):
+              request = urllib.request.Request(url, headers={
+                  "Accept": "application/json",
+                  "User-Agent": "MOEX-Paper-Portfolio-dividend-sync/0.6"
+              })
+              retryable = {429, 500, 502, 503, 504}
+              last_error = None
+              for attempt in range(1, attempts + 1):
+                  try:
+                      with urllib.request.urlopen(request, timeout=25, context=context) as response:
+                          return json.loads(response.read().decode("utf-8"))
+                  except urllib.error.HTTPError as exc:
+                      last_error = exc
+                      if exc.code not in retryable or attempt == attempts:
+                          raise
+                      delay = 2 ** attempt
+                  except (TimeoutError, socket.timeout, urllib.error.URLError, ConnectionError) as exc:
+                      last_error = exc
+                      if attempt == attempts:
+                          raise
+                      delay = 2 ** attempt
+                  print(f"WARNING: attempt {attempt}/{attempts} failed: {type(last_error).__name__}: {last_error}; retry in {delay}s")
+                  time.sleep(delay)
+              raise last_error or RuntimeError("MOEX ISS request failed")
+
+          def as_rows(block):
+              if not block:
+                  return []
+              columns = block.get("columns") or []
+              return [
+                  {str(key).lower(): value for key, value in zip(columns, row)}
+                  for row in (block.get("data") or [])
+              ]
+
+          def iso_date(value):
+              text = str(value or "").strip()
+              if len(text) >= 10:
+                  candidate = text[:10]
+                  try:
+                      from datetime import date
+                      return date.fromisoformat(candidate).isoformat()
+                  except ValueError:
+                      return None
+              return None
+
+          events = []
+          syncs = []
+          failures = []
+          for ticker in tickers:
+              url = f"https://iss.moex.com/iss/securities/{urllib.parse.quote(ticker)}/dividends.json?iss.meta=off"
+              try:
+                  payload = get_json(url)
+                  rows = as_rows(payload.get("dividends"))
+                  ticker_events = []
+                  for row in rows:
+                      record_date = iso_date(row.get("registryclosedate") or row.get("registry_close_date") or row.get("recorddate") or row.get("record_date"))
+                      payment_date = iso_date(row.get("paymentdate") or row.get("payment_date") or row.get("actualpaymentdate"))
+                      declared_date = iso_date(row.get("declaredate") or row.get("declared_date") or row.get("approvaldate"))
+                      raw_value = row.get("value") if row.get("value") not in (None, "") else row.get("dividend")
+                      try:
+                          value = float(raw_value) if raw_value not in (None, "") else None
+                      except (TypeError, ValueError):
+                          value = None
+                      raw_yield = row.get("yield") or row.get("yield_percent")
+                      try:
+                          yield_percent = float(raw_yield) if raw_yield not in (None, "") else None
+                      except (TypeError, ValueError):
+                          yield_percent = None
+                      currency = str(row.get("currencyid") or row.get("currency") or "RUB").strip().upper()
+                      isin = str(row.get("isin") or "").strip() or None
+                      event_status = str(row.get("status") or row.get("state") or row.get("dividendstatus") or "").strip() or None
+                      event_type = str(row.get("type") or row.get("eventtype") or "").strip() or None
+                      # Preserve an ISS record if it has at least one usable date or amount.
+                      if not any((record_date, payment_date, declared_date)) and value is None:
+                          continue
+                      # Stable key deliberately excludes mutable status/yield fields so
+                      # a later ISS status update refreshes the same historical event.
+                      identity = {
+                          "ticker": ticker, "record_date": record_date, "payment_date": payment_date,
+                          "declared_date": declared_date, "value_per_share": value,
+                          "currency": currency, "event_type": event_type
+                      }
+                      event_key = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+                      ticker_events.append({
+                          "event_key": event_key,
+                          "ticker": ticker,
+                          "company_name": company_names.get(ticker, row.get("shortname") or row.get("secname") or ticker),
+                          "isin": isin,
+                          "record_date": record_date,
+                          "payment_date": payment_date,
+                          "declared_date": declared_date,
+                          "value_per_share": value,
+                          "currency": currency,
+                          "yield_percent": yield_percent,
+                          "event_status": event_status,
+                          "event_type": event_type,
+                      })
+                  events.extend(ticker_events)
+                  status = "ok" if ticker_events else "empty"
+                  syncs.append({"ticker": ticker, "status": status, "event_count": len(ticker_events)})
+                  print(f"Fetched {ticker} dividends: {len(ticker_events)} event(s); status={status}")
+              except Exception as exc:
+                  message = f"{type(exc).__name__}: {exc}"
+                  failures.append(f"{ticker}: {message}")
+                  syncs.append({"ticker": ticker, "status": "error", "event_count": 0, "error_message": message})
+                  print(f"FAILED {ticker} dividends: {message}")
+
+          payload = json.dumps({"source": "MOEX ISS", "syncs": syncs, "events": events}, ensure_ascii=False).encode("utf-8")
+          endpoint = worker_url + "/api/internal/moex-dividends"
+          request = urllib.request.Request(endpoint, data=payload, method="POST", headers={
+              "Authorization": "Bearer " + ingest_token,
+              "Content-Type": "application/json",
+              "Accept": "application/json",
+              "User-Agent": "MOEX-Paper-Portfolio-dividend-sync/0.6"
+          })
+          try:
+              with urllib.request.urlopen(request, timeout=30, context=context) as response:
+                  result = json.loads(response.read().decode("utf-8"))
+                  print(f"Worker HTTP status: {response.status}")
+          except urllib.error.HTTPError as exc:
+              print(f"Worker rejected dividend batch: HTTP {exc.code}: {exc.read().decode('utf-8', errors='replace')}")
+              sys.exit(1)
+          except Exception as exc:
+              print(f"Worker request failed: {type(exc).__name__}: {exc}")
+              sys.exit(1)
+          if not result.get("ok"):
+              print("Worker response was not successful:", json.dumps(result, ensure_ascii=False))
+              sys.exit(1)
+          print(f"SUCCESS: saved {result.get('saved_events', 0)} dividend event(s) for {len(result.get('synced_tickers', []))} ticker(s)")
+          for item in failures:
+              print(f"WARNING: {item}")
+          if failures:
+              print(f"::warning::Dividend history could not be refreshed for {len(failures)} ticker(s).")
+          PY

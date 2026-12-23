@@ -77,60 +77,102 @@ function readRssTag(item, tag) {
 }
 
 async function getMarketNews(request) {
+  const diagnosticsRequested = new URL(request.url).searchParams.get("diagnostics") === "1";
+  const diagnostics = { rss: [], iss: null };
   const feeds = [
     { url: "https://moex.com/export/news.aspx?cat=100", category: "Новости Московской биржи" },
     { url: "https://www.moex.com/export/news.aspx?cat=101", category: "Главные новости MOEX" },
     { url: "https://www.moex.com/export/news.aspx?cat=102", category: "Итоги торгов MOEX" },
   ];
   const rssResults = await Promise.allSettled(feeds.map(async (feed) => {
-    const response = await fetch(feed.url, {
-      headers: { "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8" },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!response.ok) throw new Error("RSS HTTP " + response.status);
-    const xml = await response.text();
-    return [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)].map((match) => {
-      const item = match[1];
-      const link = readRssTag(item, "link") || readRssTag(item, "guid");
-      let safeLink = "";
-      try {
-        const parsed = new URL(link);
-        if (parsed.protocol === "https:" || parsed.protocol === "http:") safeLink = parsed.href;
-      } catch {}
-      return { title: readRssTag(item, "title"), description: readRssTag(item, "description").slice(0, 500), link: safeLink, pubDate: readRssTag(item, "pubDate"), category: feed.category };
-    }).filter((item) => item.title && item.link);
+    const info = { source: feed.url, status: null, contentType: null, bytes: 0, itemTags: 0, parsed: 0, error: null };
+    try {
+      const response = await fetch(feed.url, {
+        headers: {
+          "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+          "User-Agent": "Mozilla/5.0 (compatible; MOEXPaperPortfolio/1.0)"
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      info.status = response.status;
+      info.contentType = response.headers.get("content-type") || "";
+      const xml = await response.text();
+      info.bytes = new TextEncoder().encode(xml).length;
+      info.itemTags = [...xml.matchAll(/<item(?:\s[^>]*)?>/gi)].length;
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const parsedItems = [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)].map((match) => {
+        const item = match[1];
+        const link = readRssTag(item, "link") || readRssTag(item, "guid");
+        let safeLink = "";
+        try {
+          const parsed = new URL(link);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") safeLink = parsed.href;
+        } catch {}
+        return {
+          title: readRssTag(item, "title"),
+          description: readRssTag(item, "description").slice(0, 500),
+          link: safeLink,
+          pubDate: readRssTag(item, "pubDate"),
+          category: feed.category
+        };
+      }).filter((item) => item.title && item.link);
+      info.parsed = parsedItems.length;
+      diagnostics.rss.push(info);
+      return parsedItems;
+    } catch (error) {
+      info.error = String(error?.message || error).slice(0, 240);
+      diagnostics.rss.push(info);
+      throw error;
+    }
   }));
   let items = rssResults.flatMap((result) => result.status === "fulfilled" ? result.value : []);
   if (!items.length) {
     try {
       const response = await fetch("https://iss.moex.com/iss/sitenews.json?iss.meta=off&limit=50", {
-        headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(12000),
+        headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; MOEXPaperPortfolio/1.0)" },
+        signal: AbortSignal.timeout(12000),
       });
-      if (!response.ok) throw new Error("ISS HTTP " + response.status);
-      const payload = await response.json();
-      const block = payload.sitenews || payload.news || Object.values(payload).find((value) => value && Array.isArray(value.columns) && Array.isArray(value.data));
-      if (block && Array.isArray(block.columns) && Array.isArray(block.data)) {
+      const contentType = response.headers.get("content-type") || "";
+      const raw = await response.text();
+      diagnostics.iss = { status: response.status, contentType, bytes: new TextEncoder().encode(raw).length, error: null, keys: [], blocks: [], parsed: 0 };
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const payload = JSON.parse(raw);
+      diagnostics.iss.keys = Object.keys(payload || {}).slice(0, 30);
+      const blocks = Object.entries(payload || {}).filter(([, value]) =>
+        value && Array.isArray(value.columns) && Array.isArray(value.data)
+      );
+      diagnostics.iss.blocks = blocks.map(([name, value]) => ({ name, columns: value.columns.slice(0, 40), rows: value.data.length }));
+      const preferred = payload.sitenews || payload.news;
+      const block = preferred && Array.isArray(preferred.columns) && Array.isArray(preferred.data)
+        ? preferred
+        : (blocks.find(([name]) => /sitenews|news/i.test(name)) || blocks[0] || [null, null])[1];
+      if (block) {
         const rows = block.data.map((row) => Object.fromEntries(block.columns.map((column, index) => [column, row[index]])));
         items = rows.map((row) => {
-          const title = String(row.title || row.name || row.caption || "").trim();
-          const body = String(row.body || row.description || row.text || "").replace(/<[^>]*>/g, " ").trim();
-          const rawUrl = row.url || row.link || row.href || (row.id ? "https://www.moex.com/n" + row.id : "");
+          const title = String(row.title || row.name || row.caption || row.header || "").trim();
+          const body = String(row.body || row.description || row.text || row.message || "").replace(/<[^>]*>/g, " ").trim();
+          const rawUrl = row.url || row.link || row.href || row.details || (row.id ? "https://www.moex.com/n" + row.id : "");
           let link = "";
           try {
             const parsed = new URL(rawUrl, "https://www.moex.com");
             if (parsed.protocol === "https:" && (parsed.hostname === "moex.com" || parsed.hostname.endsWith(".moex.com"))) link = parsed.href;
           } catch {}
-          const date = row.published_at || row.publish_date || row.date || row.created_at || row.modified_at || "";
+          const date = row.published_at || row.publish_date || row.date || row.created_at || row.modified_at || row.published || "";
           return { title, description: body.slice(0, 500), link, pubDate: date, category: "Новости Московской биржи · ISS" };
         }).filter((item) => item.title && item.link);
       }
+      diagnostics.iss.parsed = items.length;
     } catch (error) {
+      diagnostics.iss = { ...(diagnostics.iss || {}), error: String(error?.message || error).slice(0, 240) };
       console.error("MOEX news RSS and ISS fallback failed:", error?.message || error);
     }
   }
   const unique = [...new Map(items.map((item) => [item.link, item])).values()]
     .sort((a, b) => (Date.parse(b.pubDate) || 0) - (Date.parse(a.pubDate) || 0)).slice(0, 30);
-  if (!unique.length) return errorResponse(request, "Новостные сервисы Московской биржи временно не вернули материалы. Попробуйте обновить ленту позднее.", 502);
+  if (!unique.length) {
+    if (diagnosticsRequested) return jsonResponse(request, { ok: false, error: "Новостные источники не вернули распознанных материалов.", diagnostics }, 502);
+    return errorResponse(request, "Новостные сервисы Московской биржи временно не вернули материалы. Попробуйте обновить ленту позднее.", 502);
+  }
   const headers = new Headers(corsHeaders(request));
   headers.set("Content-Type", "application/json; charset=utf-8");
   headers.set("Cache-Control", "public, max-age=300, s-maxage=300");

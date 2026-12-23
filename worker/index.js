@@ -183,7 +183,7 @@ async function getTrades(request, env, url) {
   if (!env.DB) return errorResponse(request, "D1 binding DB не подключён к Worker.", 503);
 
   const rawLimit = Number(url.searchParams.get("limit") || 50);
-  const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 50;
+  const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 5000) : 50;
   const ticker = (url.searchParams.get("ticker") || "").trim().toUpperCase();
 
   let statement;

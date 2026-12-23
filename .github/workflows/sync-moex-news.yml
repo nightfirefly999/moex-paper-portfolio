@@ -153,6 +153,7 @@ jobs:
                   "Authorization": "Bearer " + token,
                   "Content-Type": "application/json",
                   "Accept": "application/json",
+                  "User-Agent": "MOEX-Paper-Portfolio-News-Sync/1.0 (+GitHub Actions)",
               },
           )
           try:

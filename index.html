@@ -71,6 +71,40 @@
     .chart-symbol { width:42px; height:42px; border-radius:13px; display:grid; place-items:center; color:var(--accent); background:rgba(157,229,107,.09); font-size:20px; margin-bottom:12px; }
     .chart-empty strong { font-size:12px; }
     .chart-empty span { max-width:310px; color:var(--muted); font-size:10px; line-height:1.55; margin-top:6px; }
+    .capital-chart-wrap { min-width:0; }
+    .capital-chart-summary { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin:0 2px 8px; }
+    .capital-chart-summary strong { font-size:19px; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
+    .capital-chart-summary span { color:var(--muted-2); font-size:9px; text-align:right; }
+    .capital-chart { width:100%; height:230px; display:block; overflow:visible; }
+    .architecture-modal { position:fixed; inset:0; z-index:10000; display:none; padding:20px; background:rgba(3,8,18,.96); backdrop-filter:blur(14px); }
+    .architecture-modal.open { display:flex; flex-direction:column; }
+    .architecture-modal-head { display:flex; align-items:center; justify-content:space-between; gap:16px; max-width:1500px; width:100%; margin:0 auto 14px; }
+    .architecture-modal-head h2 { font-size:18px; }
+    .architecture-modal-head p { color:var(--muted); font-size:11px; margin:5px 0 0; }
+    .architecture-close { border:1px solid var(--line); background:rgba(255,255,255,.06); color:var(--text); border-radius:10px; padding:10px 14px; cursor:pointer; }
+    .architecture-close:hover { border-color:rgba(157,229,107,.45); color:var(--accent-2); }
+    .architecture-canvas { flex:1; min-height:0; width:100%; max-width:1500px; margin:0 auto; display:grid; place-items:center; overflow:auto; }
+    .architecture-svg { display:block; width:100%; max-height:calc(100vh - 105px); height:auto; }
+    .architecture-svg .stage { fill:#111a2d; stroke:rgba(167,187,221,.24); stroke-width:2; }
+    .architecture-svg .stage-title { fill:#c3f49e; font-size:21px; font-weight:700; letter-spacing:1px; }
+    .architecture-svg .node { fill:#1b2942; stroke:#58708f; stroke-width:1.5; }
+    .architecture-svg .node-cloud { fill:#173326; stroke:#4f9b66; }
+    .architecture-svg .node-data { fill:#382d18; stroke:#bd8b32; }
+    .architecture-svg .node-user { fill:#172d49; stroke:#4779bd; }
+    .architecture-svg .node-text { fill:#eef4ff; font-size:16px; font-weight:650; text-anchor:middle; }
+    .architecture-svg .node-sub { fill:#a9b8d0; font-size:11px; text-anchor:middle; }
+    .architecture-svg .arrow { fill:none; stroke:#91a1bd; stroke-width:2.2; marker-end:url(#architecture-arrow); }
+    .architecture-svg .arrow-label { fill:#c3f49e; font-size:12px; font-weight:700; }
+    .architecture-svg .footnote { fill:#91a1bd; font-size:12px; }
+    @media (max-width:720px) {
+      .architecture-modal { padding:12px; }
+      .architecture-modal-head h2 { font-size:15px; }
+      .architecture-svg { width:980px; max-width:none; max-height:none; }
+      .architecture-canvas { justify-content:flex-start; }
+      .capital-chart { height:190px; }
+      .capital-chart-summary { align-items:flex-start; flex-direction:column; gap:4px; }
+      .capital-chart-summary span { text-align:left; }
+    }
     .allocation-empty { display:flex; align-items:center; gap:15px; padding:12px 0 17px; }
     .donut { width:112px; height:112px; border-radius:50%; border:12px solid rgba(150,171,205,.12); display:grid; place-items:center; flex:0 0 auto; }
     .donut { border:0; padding:11px; background:conic-gradient(var(--accent) 0% 0%, rgba(130,146,174,.22) 0% 100%); }
@@ -182,6 +216,7 @@
         <button data-view="portfolio"><span class="nav-icon">◫</span>Портфель</button>
         <button data-view="trades"><span class="nav-icon">⇄</span>Журнал сделок</button>
         <button data-view="participants"><span class="nav-icon">♙</span>Участники</button>
+        <button type="button" id="architecture-open"><span class="nav-icon">⌘</span>Схема проекта</button>
       </nav>
       <div class="side-note">
         <strong>Учебный режим</strong>
@@ -270,7 +305,13 @@
         <div class="content-grid">
           <article class="card section-card">
             <div class="section-head"><div><h2>Динамика капитала</h2><div class="section-desc">История стоимости общего портфеля</div></div><div class="period">Всё время</div></div>
-            <div class="chart-empty"><div class="chart-symbol">⌁</div><strong>График появится после первых сделок</strong><span>Здесь будет отображаться изменение стоимости портфеля с учётом денежных остатков, акций и дивидендов.</span></div>
+            <div class="capital-chart-wrap">
+              <div class="capital-chart-summary"><strong id="capital-chart-value">Загрузка…</strong><span id="capital-chart-status">Рассчитываем историю портфеля по сделкам и котировкам MOEX</span></div>
+              <svg class="capital-chart" id="capital-chart" viewBox="0 0 760 220" role="img" aria-label="История стоимости общего портфеля" preserveAspectRatio="none">
+                <text x="380" y="110" text-anchor="middle" fill="#91a1bd" font-size="12">Загружаем историю капитала…</text>
+              </svg>
+              <div class="chart-caption"><span id="capital-chart-from">—</span><span id="capital-chart-to">—</span></div>
+            </div>
           </article>
           <article class="card section-card">
             <div class="section-head"><div><h2>Структура портфеля</h2><div class="section-desc">Доли активов в общей стоимости</div></div></div>
@@ -317,6 +358,72 @@
       <footer class="footer"><span>MOEX Paper Portfolio · Учебная симуляция, не инвестиционная рекомендация</span><span>Версия интерфейса 0.12.2 · котировки, дивиденды, портфель и активность из Cloudflare D1</span></footer>
     </main>
   </div>
+  <div class="architecture-modal" id="architecture-modal" role="dialog" aria-modal="true" aria-labelledby="architecture-title" aria-hidden="true">
+    <div class="architecture-modal-head">
+      <div><h2 id="architecture-title">Архитектура MOEX Paper Portfolio</h2><p>Три независимых процесса: сделки, обновление рыночных данных и отображение портфеля.</p></div>
+      <button type="button" class="architecture-close" id="architecture-close">Закрыть ✕</button>
+    </div>
+    <div class="architecture-canvas">
+      <svg class="architecture-svg" viewBox="0 0 1400 850" role="img" aria-label="Схема проекта MOEX Paper Portfolio">
+        <defs>
+          <marker id="architecture-arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#91a1bd"/></marker>
+        </defs>
+
+        <rect class="stage" x="285" y="24" width="830" height="300" rx="22"/>
+        <text class="stage-title" x="320" y="65">2. ОБНОВЛЕНИЕ ДАННЫХ</text>
+        <rect class="node node-cloud" x="335" y="105" width="190" height="65" rx="12"/>
+        <text class="node-text" x="430" y="132">GitHub Actions</text><text class="node-sub" x="430" y="151">автоматический запуск</text>
+        <rect class="node" x="600" y="95" width="190" height="65" rx="12"/>
+        <text class="node-text" x="695" y="122">MOEX ISS</text><text class="node-sub" x="695" y="141">биржевые котировки</text>
+        <rect class="node" x="600" y="190" width="190" height="65" rx="12"/>
+        <text class="node-text" x="695" y="217">Сайты эмитентов</text><text class="node-sub" x="695" y="236">официальные дивиденды</text>
+        <rect class="node node-cloud" x="865" y="140" width="205" height="75" rx="12"/>
+        <text class="node-text" x="967" y="169">Cloudflare Worker</text><text class="node-sub" x="967" y="190">приём и проверка данных</text>
+        <rect class="node node-data" x="865" y="240" width="205" height="55" rx="12"/>
+        <text class="node-text" x="967" y="273">Cloudflare D1</text>
+        <path class="arrow" d="M525 137 L590 137"/><text class="arrow-label" x="545" y="126">1</text>
+        <path class="arrow" d="M525 150 C560 150 555 222 590 222"/><text class="arrow-label" x="552" y="190">2</text>
+        <path class="arrow" d="M790 127 L855 160"/><text class="arrow-label" x="817" y="128">3</text>
+        <path class="arrow" d="M790 222 L855 195"/><text class="arrow-label" x="817" y="224">4</text>
+        <path class="arrow" d="M967 215 L967 230"/><text class="arrow-label" x="982" y="230">5</text>
+
+        <rect class="stage" x="35" y="370" width="625" height="420" rx="22"/>
+        <text class="stage-title" x="70" y="412">1. СДЕЛКИ ЧЕРЕЗ TELEGRAM</text>
+        <rect class="node node-user" x="75" y="475" width="155" height="70" rx="12"/>
+        <text class="node-text" x="152" y="503">Пользователь</text><text class="node-sub" x="152" y="524">выбирает действие</text>
+        <rect class="node" x="275" y="475" width="145" height="70" rx="12"/>
+        <text class="node-text" x="347" y="503">Telegram</text><text class="node-sub" x="347" y="524">передаёт команду</text>
+        <rect class="node node-cloud" x="465" y="475" width="155" height="70" rx="12"/>
+        <text class="node-text" x="542" y="503">Cloudflare</text><text class="node-sub" x="542" y="524">Worker обрабатывает</text>
+        <rect class="node node-data" x="270" y="635" width="205" height="65" rx="12"/>
+        <text class="node-text" x="372" y="664">Cloudflare D1</text><text class="node-sub" x="372" y="684">сохраняет сделки</text>
+        <path class="arrow" d="M230 510 L265 510"/><text class="arrow-label" x="242" y="497">1</text>
+        <path class="arrow" d="M420 510 L455 510"/><text class="arrow-label" x="432" y="497">2</text>
+        <path class="arrow" d="M542 545 C542 600 475 620 475 650"/><text class="arrow-label" x="525" y="600">3</text>
+        <path class="arrow" d="M465 485 C430 435 347 435 347 465"/><text class="arrow-label" x="405" y="444">4 · ответ</text>
+
+        <rect class="stage" x="740" y="370" width="625" height="420" rx="22"/>
+        <text class="stage-title" x="775" y="412">3. ФИНАНСОВЫЙ ДАШБОРД</text>
+        <rect class="node node-user" x="780" y="475" width="155" height="70" rx="12"/>
+        <text class="node-text" x="857" y="503">Пользователь</text><text class="node-sub" x="857" y="524">открывает сайт</text>
+        <rect class="node" x="980" y="475" width="145" height="70" rx="12"/>
+        <text class="node-text" x="1052" y="503">GitHub Pages</text><text class="node-sub" x="1052" y="524">публикует страницу</text>
+        <rect class="node node-cloud" x="1170" y="475" width="155" height="70" rx="12"/>
+        <text class="node-text" x="1247" y="503">Worker API</text><text class="node-sub" x="1247" y="524">отдаёт данные</text>
+        <rect class="node node-data" x="980" y="635" width="205" height="65" rx="12"/>
+        <text class="node-text" x="1082" y="664">Cloudflare D1</text><text class="node-sub" x="1082" y="684">читает портфель и котировки</text>
+        <rect class="node node-user" x="1210" y="635" width="125" height="65" rx="12"/>
+        <text class="node-text" x="1272" y="664">Дашборд</text><text class="node-sub" x="1272" y="684">графики и таблицы</text>
+        <path class="arrow" d="M935 510 L970 510"/><text class="arrow-label" x="947" y="497">1</text>
+        <path class="arrow" d="M1125 510 L1160 510"/><text class="arrow-label" x="1137" y="497">2</text>
+        <path class="arrow" d="M1247 545 C1247 600 1185 620 1185 650"/><text class="arrow-label" x="1230" y="600">3</text>
+        <path class="arrow" d="M1185 668 L1200 668"/><text class="arrow-label" x="1187" y="652">4</text>
+        <path class="arrow" d="M1272 635 C1272 580 1052 580 1052 555"/><text class="arrow-label" x="1150" y="572">5 · данные</text>
+        <text class="footnote" x="45" y="825">GitHub хранит код и запускает задания. Cloudflare Worker обрабатывает запросы. Cloudflare D1 хранит данные проекта.</text>
+      </svg>
+    </div>
+  </div>
+
   <script>
     const dateNode = document.getElementById('today');
     dateNode.textContent = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
@@ -577,6 +684,7 @@
       renderParticipants(participants);
       setApiStatus('live', `D1 · общая база подключена · ${quotes.length} котировок`);
       dashboardData = {health, portfolio, trades, quotes, participants, dividends};
+      void loadCapitalHistory(portfolio, tradeCount);
     }
     async function loadDashboardData() {
       try {
@@ -656,9 +764,9 @@
         byId('search-instrument').disabled = false;
       }
     }
-    async function getCandles(ticker) {
+    async function getCandles(ticker, fromDate=null) {
       const today = new Date();
-      const from = `${currentYear-1}-12-01`;
+      const from = fromDate || `${currentYear-1}-12-01`;
       const till = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
       const all = [];
       const pageSize = 100;
@@ -699,6 +807,149 @@
       byId('chart-from').textContent = formatDate(recent[0].date);
       byId('chart-to').textContent = formatDate(last.date);
     }
+    let capitalChartRequestId = 0;
+    const capitalCandlesCache = new Map();
+
+    function renderCapitalChart(points, statusText) {
+      const svg = byId('capital-chart');
+      const valueNode = byId('capital-chart-value');
+      const statusNode = byId('capital-chart-status');
+      const fromNode = byId('capital-chart-from');
+      const toNode = byId('capital-chart-to');
+      if (!points.length) {
+        svg.innerHTML = '<text x="380" y="110" text-anchor="middle" fill="#91a1bd" font-size="12">Недостаточно данных для построения графика</text>';
+        valueNode.textContent = 'Нет данных';
+        statusNode.textContent = statusText || 'История пока недоступна';
+        fromNode.textContent = '—'; toNode.textContent = '—';
+        return;
+      }
+      const width = 760, height = 220, left = 58, right = 12, top = 18, bottom = 28;
+      const values = points.map(point => point.value);
+      let min = Math.min(...values), max = Math.max(...values);
+      if (min === max) { const delta = Math.max(Math.abs(min) * .01, 1); min -= delta; max += delta; }
+      const x = index => left + (index / Math.max(points.length - 1, 1)) * (width - left - right);
+      const y = value => height - bottom - ((value - min) / (max - min)) * (height - top - bottom);
+      const sampled = points.length > 180
+        ? points.filter((point, index) => index === 0 || index === points.length - 1 || index % Math.ceil(points.length / 180) === 0)
+        : points;
+      const coordinates = sampled.map(point => {
+        const originalIndex = points.indexOf(point);
+        return [x(originalIndex), y(point.value)];
+      });
+      const polyline = coordinates.map(([px,py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(' ');
+      const area = `${left},${height-bottom} ${polyline} ${width-right},${height-bottom}`;
+      const grid = [0,1,2,3].map(step => {
+        const gy = top + step * (height - top - bottom) / 3;
+        const gv = max - step * (max - min) / 3;
+        return `<line x1="${left}" y1="${gy.toFixed(1)}" x2="${width-right}" y2="${gy.toFixed(1)}" stroke="rgba(145,161,189,.13)" stroke-width="1"/><text x="${left-8}" y="${(gy+3).toFixed(1)}" text-anchor="end" fill="#91a1bd" font-size="10">${formatNumber(gv,0)}</text>`;
+      }).join('');
+      const last = points[points.length - 1];
+      const first = points[0];
+      const lastX = x(points.length - 1), lastY = y(last.value);
+      svg.innerHTML = `${grid}<polygon points="${area}" fill="rgba(157,229,107,.09)"/><polyline points="${polyline}" fill="none" stroke="#9de56b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="4.5" fill="#c3f49e" stroke="#0b1020" stroke-width="2"/>`;
+      valueNode.textContent = formatRub(last.value);
+      statusNode.textContent = statusText || 'Оценка по дневным ценам закрытия MOEX · без дивидендов';
+      fromNode.textContent = first.label || formatDate(first.date);
+      toNode.textContent = last.label || formatDate(last.date);
+    }
+
+    async function loadCapitalHistory(portfolio, expectedTradeCount=0) {
+      const requestId = ++capitalChartRequestId;
+      try {
+        const response = await fetchApi('/api/trades?limit=5000');
+        const trades = Array.isArray(response.trades) ? response.trades.slice().sort((a,b) =>
+          String(a.created_at).localeCompare(String(b.created_at)) || Number(a.id) - Number(b.id)
+        ) : [];
+        const initialCash = Number(portfolio.initial_cash || 0);
+        if (!trades.length) {
+          const now = new Date();
+          const prior = new Date(now.getTime() - 86400000);
+          renderCapitalChart([
+            {date:prior.toISOString().slice(0,10),label:'Старт',value:initialCash},
+            {date:now.toISOString().slice(0,10),label:'Сейчас',value:initialCash}
+          ], 'Сделок пока нет · показан начальный виртуальный капитал');
+          return;
+        }
+        const earliestDate = String(trades[0].created_at || '').slice(0,10);
+        const tickers = [...new Set(trades.map(trade => String(trade.ticker || '').toUpperCase()).filter(Boolean))];
+        const candleResults = await Promise.all(tickers.map(async ticker => {
+          if (capitalCandlesCache.has(ticker)) return [ticker, capitalCandlesCache.get(ticker)];
+          try {
+            const candles = await getCandles(ticker, earliestDate || null);
+            capitalCandlesCache.set(ticker, candles);
+            return [ticker, candles];
+          } catch {
+            capitalCandlesCache.set(ticker, []);
+            return [ticker, []];
+          }
+        }));
+        if (requestId !== capitalChartRequestId) return;
+        const candleMap = new Map(candleResults);
+        const dateSet = new Set(trades.map(trade => String(trade.created_at || '').slice(0,10)).filter(Boolean));
+        for (const candles of candleMap.values()) for (const candle of candles) dateSet.add(candle.date);
+        const dates = [...dateSet].filter(Boolean).sort();
+        if (!dates.length) {
+          renderCapitalChart([], 'Не удалось определить даты сделок и торгов');
+          return;
+        }
+
+        const priceStates = new Map(tickers.map(ticker => [ticker,{index:0,lastClose:null,lastTradePrice:null}]));
+        const quantities = new Map(tickers.map(ticker => [ticker,0]));
+        const tradesByDate = new Map();
+        for (const trade of trades) {
+          const date = String(trade.created_at || '').slice(0,10);
+          if (!tradesByDate.has(date)) tradesByDate.set(date,[]);
+          tradesByDate.get(date).push(trade);
+        }
+        let cash = initialCash;
+        let tradeIndex = 0;
+        const points = [];
+        let usedFallback = false;
+        for (const date of dates) {
+          const dayTrades = tradesByDate.get(date) || [];
+          for (const trade of dayTrades) {
+            const ticker = String(trade.ticker || '').toUpperCase();
+            const quantity = Number(trade.quantity_shares || 0);
+            const gross = Number(trade.gross_amount ?? (quantity * Number(trade.price_per_share || 0)));
+            const state = priceStates.get(ticker);
+            if (!state) continue;
+            if (trade.side === 'BUY') { cash -= gross; quantities.set(ticker,(quantities.get(ticker) || 0) + quantity); }
+            else if (trade.side === 'SELL') { cash += gross; quantities.set(ticker,(quantities.get(ticker) || 0) - quantity); }
+            state.lastTradePrice = Number(trade.price_per_share || 0) || state.lastTradePrice;
+          }
+          let marketValue = 0;
+          let complete = true;
+          for (const ticker of tickers) {
+            const state = priceStates.get(ticker);
+            const candles = candleMap.get(ticker) || [];
+            while (state.index < candles.length && candles[state.index].date <= date) {
+              state.lastClose = Number(candles[state.index].close);
+              state.index += 1;
+            }
+            const quantity = quantities.get(ticker) || 0;
+            if (quantity <= 0) continue;
+            const price = state.lastClose || state.lastTradePrice;
+            if (!(price > 0)) { complete = false; continue; }
+            if (!state.lastClose) usedFallback = true;
+            marketValue += quantity * price;
+          }
+          if (complete) points.push({date,value:cash + marketValue,label:formatDate(date)});
+          tradeIndex += dayTrades.length;
+        }
+        if (!points.length) {
+          renderCapitalChart([], 'Не удалось оценить позиции по историческим котировкам MOEX');
+          return;
+        }
+        const notes = [];
+        if (expectedTradeCount > trades.length) notes.push(`Показаны последние ${trades.length} из ${expectedTradeCount} сделок`);
+        if (usedFallback) notes.push('для части дат использована цена сделки');
+        notes.push('по дневным ценам закрытия MOEX · без дивидендов');
+        renderCapitalChart(points, notes.join(' · '));
+      } catch (error) {
+        renderCapitalChart([], `Не удалось построить график: ${error.message}`);
+      }
+    }
+
     async function getDividendHistory(ticker) {
       return await fetchApi(`/api/dividends?ticker=${encodeURIComponent(ticker)}`);
     }
@@ -846,5 +1097,31 @@
     })();
   </script>
 
+  <script>
+    (function setupArchitectureModal() {
+      const modal = document.getElementById('architecture-modal');
+      const openButton = document.getElementById('architecture-open');
+      const closeButton = document.getElementById('architecture-close');
+      if (!modal || !openButton || !closeButton) return;
+      const open = () => {
+        modal.classList.add('open');
+        modal.setAttribute('aria-hidden','false');
+        document.body.style.overflow = 'hidden';
+        closeButton.focus();
+      };
+      const close = () => {
+        modal.classList.remove('open');
+        modal.setAttribute('aria-hidden','true');
+        document.body.style.overflow = '';
+        openButton.focus();
+      };
+      openButton.addEventListener('click', open);
+      closeButton.addEventListener('click', close);
+      modal.addEventListener('click', event => { if (event.target === modal) close(); });
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && modal.classList.contains('open')) close();
+      });
+    })();
+  </script>
 </body>
 </html>

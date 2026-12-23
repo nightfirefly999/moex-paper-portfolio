@@ -1,0 +1,165 @@
+name: Sync MOEX market news
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "15 */2 * * *"
+      timezone: "Europe/Moscow"
+
+concurrency:
+  group: moex-market-news-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync-news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install official Russian NCA certificates
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in russian_trusted_root_ca.cer russian_trusted_sub_ca.cer russian_trusted_sub_ca_2024.cer; do
+            test -s "$file" || { echo "Missing certificate file: $file"; exit 1; }
+          done
+          install_cert() {
+            local source_file="$1" target_file="$2" temporary_file
+            temporary_file="$(mktemp)"
+            if openssl x509 -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            elif openssl x509 -inform DER -in "$source_file" -out "$temporary_file" 2>/dev/null; then
+              :
+            else
+              echo "Cannot parse certificate: $source_file"
+              exit 1
+            fi
+            sudo install -m 0644 "$temporary_file" "/usr/local/share/ca-certificates/$target_file"
+            rm -f "$temporary_file"
+          }
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates openssl
+          install_cert russian_trusted_root_ca.cer russian-trusted-root-ca.crt
+          install_cert russian_trusted_sub_ca.cer russian-trusted-sub-ca.crt
+          install_cert russian_trusted_sub_ca_2024.cer russian-trusted-sub-ca-2024.crt
+          sudo update-ca-certificates
+          echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
+
+      - name: Fetch official MOEX RSS feeds and send to Worker
+        env:
+          WORKER_URL: \${{ secrets.MOEX_WORKER_URL }}
+          INGEST_TOKEN: \${{ secrets.MOEX_INGEST_TOKEN }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import email.utils
+          import json
+          import os
+          import ssl
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          worker = (os.environ.get("WORKER_URL") or "").strip().rstrip("/")
+          token = (os.environ.get("INGEST_TOKEN") or "").strip()
+          if not worker or not token:
+              sys.exit("Missing MOEX_WORKER_URL or MOEX_INGEST_TOKEN GitHub secret")
+
+          feeds = [
+              ("https://moex.com/export/news.aspx?cat=100", "Новости Московской биржи"),
+              ("https://www.moex.com/export/news.aspx?cat=101", "Главные новости MOEX"),
+              ("https://www.moex.com/export/news.aspx?cat=102", "Итоги торгов MOEX"),
+          ]
+          context = ssl.create_default_context()
+          headers = {
+              "User-Agent": "MOEX-Paper-Portfolio-news-sync/1.0",
+              "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+          }
+
+          def tag_text(item, name):
+              node = next((child for child in item if child.tag.rsplit("}", 1)[-1].lower() == name.lower()), None)
+              return " ".join("".join(node.itertext()).split()) if node is not None else ""
+
+          items = {}
+          failures = []
+          for url, category in feeds:
+              request = urllib.request.Request(url, headers=headers)
+              error = None
+              for attempt in range(1, 4):
+                  try:
+                      with urllib.request.urlopen(request, timeout=30, context=context) as response:
+                          raw = response.read(5 * 1024 * 1024 + 1)
+                      if len(raw) > 5 * 1024 * 1024:
+                          raise RuntimeError("RSS feed exceeds 5 MB")
+                      root = ET.fromstring(raw)
+                      found = 0
+                      for item in root.iter():
+                          if item.tag.rsplit("}", 1)[-1].lower() != "item":
+                              continue
+                          title = tag_text(item, "title")
+                          link = tag_text(item, "link") or tag_text(item, "guid")
+                          if not title or not link.startswith("https://"):
+                              continue
+                          host = link.split("/", 3)[2].lower()
+                          if not (host == "moex.com" or host.endswith(".moex.com")):
+                              continue
+                          pub = tag_text(item, "pubDate")
+                          published = None
+                          if pub:
+                              try:
+                                  published = email.utils.parsedate_to_datetime(pub).isoformat()
+                              except (TypeError, ValueError, OverflowError):
+                                  pass
+                          items[link] = {
+                              "title": title[:500],
+                              "description": tag_text(item, "description")[:2000],
+                              "link": link,
+                              "published_at": published,
+                              "category": category,
+                              "source": "MOEX RSS",
+                          }
+                          found += 1
+                      print(f"OK {url}: parsed {found} item(s)")
+                      error = None
+                      break
+                  except Exception as exc:
+                      error = f"{type(exc).__name__}: {exc}"
+                      if attempt < 3:
+                          time.sleep(attempt * 2)
+              if error:
+                  failures.append(f"{url}: {error}")
+                  print("WARNING", failures[-1])
+
+          if not items:
+              sys.exit("No MOEX news could be fetched. " + "; ".join(failures))
+
+          payload = json.dumps({"items": list(items.values())[:150]}, ensure_ascii=False).encode("utf-8")
+          request = urllib.request.Request(
+              worker + "/api/internal/market-news",
+              data=payload,
+              method="POST",
+              headers={
+                  "Authorization": "Bearer " + token,
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+              },
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=30, context=context) as response:
+                  result = json.loads(response.read().decode("utf-8"))
+                  print("Worker HTTP status:", response.status)
+          except urllib.error.HTTPError as exc:
+              sys.exit(f"Worker rejected news batch: HTTP {exc.code}: {exc.read().decode('utf-8', errors='replace')}")
+          if not result.get("ok"):
+              sys.exit("Worker response not successful: " + json.dumps(result, ensure_ascii=False))
+          print(f"SUCCESS: saved {result.get('saved')} MOEX news item(s) to D1")
+          if failures:
+              print(f"::warning::Some feeds failed: {len(failures)}")
+          PY

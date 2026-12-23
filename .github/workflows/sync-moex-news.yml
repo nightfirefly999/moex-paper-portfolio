@@ -56,8 +56,8 @@ jobs:
 
       - name: Fetch official MOEX RSS feeds and send to Worker
         env:
-          WORKER_URL: \${{ secrets.MOEX_WORKER_URL }}
-          INGEST_TOKEN: \${{ secrets.MOEX_INGEST_TOKEN }}
+          WORKER_URL: ${{ secrets.MOEX_WORKER_URL }}
+          INGEST_TOKEN: ${{ secrets.MOEX_INGEST_TOKEN }}
         shell: bash
         run: |
           python - <<'PY'

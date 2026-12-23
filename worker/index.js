@@ -88,7 +88,7 @@ async function getMarketNews(request) {
     });
     if (!response.ok) throw new Error("RSS HTTP " + response.status);
     const xml = await response.text();
-    return [...xml.matchAll(/<item(?:\\s[^>]*)?>([\\s\\S]*?)<\\/item>/gi)].map((match) => {
+    return [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)].map((match) => {
       const item = match[1];
       const link = readRssTag(item, "link") || readRssTag(item, "guid");
       let safeLink = "";

@@ -28,7 +28,7 @@
     .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
     aside { padding: 26px 18px; border-right: 1px solid var(--line); background: rgba(9,15,29,.72); }
     .brand { display:flex; align-items:center; gap:12px; padding: 0 10px 30px; }
-    .brand-mark { width:38px; height:38px; display:grid; place-items:center; border-radius:12px; background:linear-gradient(145deg,#b8f58f,#68bc62); color:#102015; font-size:19px; font-weight:900; box-shadow:0 8px 26px rgba(145,224,105,.17); }
+    .brand-mark { width:42px; height:42px; display:block; flex:0 0 42px; object-fit:cover; border-radius:12px; box-shadow:0 8px 26px rgba(145,224,105,.17); }
     .brand-name { font-weight:750; letter-spacing:-.03em; line-height:1.15; }
     .brand-sub { color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.15em; margin-top:4px; }
     .nav-label { color:var(--muted-2); font-size:10px; font-weight:700; letter-spacing:.14em; text-transform:uppercase; padding:10px 12px; }
@@ -222,7 +222,7 @@
   <div class="app">
     <aside>
       <div class="brand">
-        <div class="brand-mark">M</div>
+        <img class="brand-mark" src="assets/moex-piggy-logo.webp" alt="MOEX Paper Portfolio" />
         <div><div class="brand-name">MOEX Paper</div><div class="brand-sub">Collective portfolio</div></div>
       </div>
       <div class="nav-label">Рабочее пространство</div>

@@ -203,6 +203,17 @@
     .data-caveat { color:var(--muted-2); font-size:9px; line-height:1.5; margin-top:10px; }
     .inline-message { color:var(--muted); font-size:10px; margin:8px 0; }
     .inline-message.error { color:#f18a8a; }
+    .news-panel { margin-bottom:18px; }
+    .news-meta { color:var(--muted-2); font-size:10px; margin:-7px 0 12px; }
+    .news-list { display:grid; gap:0; }
+    .news-item { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; padding:15px 2px; border-top:1px solid rgba(167,187,221,.09); }
+    .news-item:first-child { border-top:0; }
+    .news-item a { color:var(--text); font-size:12px; line-height:1.5; font-weight:650; text-decoration:none; }
+    .news-item a:hover { color:var(--accent-2); }
+    .news-item p { color:var(--muted); font-size:10px; line-height:1.5; margin:5px 0 0; }
+    .news-item time { color:var(--muted-2); font-size:9px; white-space:nowrap; padding-top:3px; }
+    .news-source { color:var(--muted-2); font-size:9px; margin-top:5px; }
+    @media (max-width:520px) { .news-item { grid-template-columns:1fr; gap:4px; } .news-item time { order:-1; } }
     @media (max-width:850px) { .market-lower { grid-template-columns:1fr; } }
     @media (max-width:620px) { .search-row { flex-wrap:wrap; } .search-row input { flex-basis:100%; } .search-row button { min-height:38px; flex:1; } .quote-grid { grid-template-columns:1fr 1fr; } .quote-grid .quote-tile:first-child { grid-column:1 / -1; } .market-panel { padding:15px; } .instrument-heading { flex-direction:column; } }
   </style>
@@ -216,6 +227,7 @@
       </div>
       <div class="nav-label">Рабочее пространство</div>
       <nav class="nav" aria-label="Разделы">
+        <button data-view="news"><span class="nav-icon">▤</span>Новости</button>
         <button class="active" data-view="overview"><span class="nav-icon">▦</span>Обзор</button>
         <button data-view="portfolio"><span class="nav-icon">◫</span>Портфель</button>
         <button data-view="trades"><span class="nav-icon">⇄</span>Журнал сделок</button>
@@ -240,6 +252,19 @@
           <div class="date" id="today"></div>
         </div>
       </header>
+      <section class="view" id="news">
+        <article class="card section-card news-panel">
+          <div class="section-head">
+            <div><h2>Новости рынка ценных бумаг</h2><div class="section-desc">Главные сообщения Московской биржи и итоги торгов</div></div>
+            <button class="secondary-btn" id="refresh-news" type="button">Обновить</button>
+          </div>
+          <div class="news-meta" id="news-meta">Загружаем новости…</div>
+          <div class="news-list" id="news-list" aria-live="polite">
+            <div class="table-empty">Загружаем новости Московской биржи…</div>
+          </div>
+          <div class="data-caveat">Источник: официальные RSS-ленты Московской биржи. Заголовки и ссылки принадлежат первоисточнику; для чтения полного материала перейдите на сайт биржи.</div>
+        </article>
+      </section>
       <section class="view active" id="overview">
         <div class="notice">
           <div class="notice-icon">ⓘ</div>
@@ -466,13 +491,14 @@
   <script>
     const dateNode = document.getElementById('today');
     dateNode.textContent = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
-    const titles = { overview: 'Общий портфель', portfolio: 'Состав портфеля', trades: 'Журнал сделок', participants: 'Участники' };
+    const titles = { news: 'Новости рынка ценных бумаг', overview: 'Общий портфель', portfolio: 'Состав портфеля', trades: 'Журнал сделок', participants: 'Участники' };
     document.querySelectorAll('[data-view]').forEach((button) => {
       button.addEventListener('click', () => {
         const target = button.dataset.view;
         document.querySelectorAll('[data-view]').forEach((item) => item.classList.toggle('active', item === button));
         document.querySelectorAll('.view').forEach((section) => section.classList.toggle('active', section.id === target));
-        document.getElementById('page-title').textContent = titles[target];
+        document.getElementById('page-title').textContent = titles[target] || 'MOEX Paper Portfolio';
+        if (target === 'news') loadMarketNews();
       });
     });
   </script>
@@ -1149,6 +1175,44 @@
       if (button) loadInstrument(button.dataset.selectTicker, button.dataset.selectName || '');
     });
     document.querySelectorAll('[data-ticker]').forEach((button) => button.addEventListener('click', () => loadInstrument(button.dataset.ticker)));
+    function formatNewsDate(value) {
+      if (!value) return 'Дата не указана';
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? 'Дата не указана' : new Intl.DateTimeFormat('ru-RU', {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(date);
+    }
+    async function loadMarketNews(force=false) {
+      const list = byId('news-list');
+      const meta = byId('news-meta');
+      if (!list || loadMarketNews.loading) return;
+      loadMarketNews.loading = true;
+      if (force || !list.dataset.loaded) list.innerHTML = '<div class="table-empty">Загружаем новости Московской биржи…</div>';
+      try {
+        const response = await fetchApi('/api/news');
+        const items = Array.isArray(response.items) ? response.items : [];
+        if (!items.length) {
+          list.innerHTML = '<div class="table-empty">В RSS-ленте пока нет новостей.</div>';
+        } else {
+          list.innerHTML = items.map(item => {
+            const href = /^https?:\/\//i.test(item.link || '') ? item.link : 'https://www.moex.com/';
+            return `<article class="news-item">
+              <div><a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title || 'Без заголовка')}</a>
+                ${item.description ? `<p>${escapeHtml(item.description)}</p>` : ''}
+                <div class="news-source">${escapeHtml(item.category || 'Московская биржа')}</div>
+              </div>
+              <time>${escapeHtml(formatNewsDate(item.pubDate))}</time>
+            </article>`;
+          }).join('');
+        }
+        meta.textContent = `Показано ${items.length} новостей · обновлено ${formatNewsDate(response.updatedAt)}`;
+        list.dataset.loaded = '1';
+      } catch (error) {
+        if (!list.dataset.loaded) list.innerHTML = `<div class="table-empty">Не удалось загрузить новости: ${escapeHtml(error.message)}<span>Попробуйте нажать «Обновить» позднее.</span></div>`;
+        meta.textContent = 'Лента временно недоступна';
+      } finally {
+        loadMarketNews.loading = false;
+      }
+    }
+    byId('refresh-news')?.addEventListener('click', () => loadMarketNews(true));
     async function refreshSelectedInstrumentFromCache() {
       if (!dashboardData || !selectedTicker) return;
       const quote = (dashboardData.quotes || []).find((item) => item.ticker === selectedTicker);

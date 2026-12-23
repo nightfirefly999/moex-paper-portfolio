@@ -72,7 +72,7 @@ function decodeXmlText(value) {
 }
 
 function readRssTag(item, tag) {
-  const match = item.match(new RegExp("<" + tag + "(?:\s[^>]*)?>([\s\S]*?)<\\/" + tag + ">", "i"));
+  const match = item.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)<\\/" + tag + ">", "i"));
   return match ? decodeXmlText(match[1]) : "";
 }
 

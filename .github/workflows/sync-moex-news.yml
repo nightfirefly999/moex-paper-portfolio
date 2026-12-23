@@ -99,9 +99,9 @@ jobs:
               for attempt in range(1, 4):
                   try:
                       with urllib.request.urlopen(request, timeout=30, context=context) as response:
-                          raw = response.read(5 * 1024 * 1024 + 1)
-                      if len(raw) > 5 * 1024 * 1024:
-                          raise RuntimeError("RSS feed exceeds 5 MB")
+                          raw = response.read(25 * 1024 * 1024 + 1)
+                      if len(raw) > 25 * 1024 * 1024:
+                          raise RuntimeError("RSS feed exceeds 25 MB")
                       root = ET.fromstring(raw)
                       found = 0
                       for item in root.iter():

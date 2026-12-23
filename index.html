@@ -498,6 +498,8 @@
         document.querySelectorAll('[data-view]').forEach((item) => item.classList.toggle('active', item === button));
         document.querySelectorAll('.view').forEach((section) => section.classList.toggle('active', section.id === target));
         document.getElementById('page-title').textContent = titles[target] || 'MOEX Paper Portfolio';
+        const pageSubtitle = document.querySelector('.topbar .subtitle');
+        if (pageSubtitle) pageSubtitle.hidden = target === 'news';
         if (target === 'news') loadMarketNews();
       });
     });

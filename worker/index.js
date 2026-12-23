@@ -53,6 +53,70 @@ function errorResponse(request, message, status = 400) {
   return jsonResponse(request, { ok: false, error: message }, status);
 }
 
+function decodeXmlText(value) {
+  return String(value || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (match, entity) => {
+      const key = entity.toLowerCase();
+      if (key === "amp") return "&";
+      if (key === "lt") return "<";
+      if (key === "gt") return ">";
+      if (key === "quot") return '"';
+      if (key === "apos") return "'";
+      const code = key.startsWith("#x") ? parseInt(key.slice(2), 16) : parseInt(key.slice(1), 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function readRssTag(item, tag) {
+  const match = item.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)<\\/" + tag + ">", "i"));
+  return match ? decodeXmlText(match[1]) : "";
+}
+
+async function getMarketNews(request) {
+  const feeds = [
+    { url: "https://www.moex.com/export/news.aspx?cat=101", category: "Главные новости MOEX" },
+    { url: "https://www.moex.com/export/news.aspx?cat=102", category: "Итоги торгов MOEX" },
+  ];
+  const results = await Promise.allSettled(feeds.map(async (feed) => {
+    const response = await fetch(feed.url, {
+      headers: { "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8", "User-Agent": "MOEX-Paper-Portfolio/1.0" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error("RSS HTTP " + response.status);
+    const xml = await response.text();
+    return [...xml.matchAll(/<item(?:\\s[^>]*)?>([\\s\\S]*?)<\\/item>/gi)].map((match) => {
+      const item = match[1];
+      const link = readRssTag(item, "link") || readRssTag(item, "guid");
+      let safeLink = "";
+      try {
+        const parsed = new URL(link);
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") safeLink = parsed.href;
+      } catch {}
+      return {
+        title: readRssTag(item, "title"),
+        description: readRssTag(item, "description").slice(0, 500),
+        link: safeLink,
+        pubDate: readRssTag(item, "pubDate"),
+        category: feed.category,
+      };
+    }).filter((item) => item.title && item.link);
+  }));
+  const items = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  const unique = [...new Map(items.map((item) => [item.link, item])).values()]
+    .sort((a, b) => (Date.parse(b.pubDate) || 0) - (Date.parse(a.pubDate) || 0))
+    .slice(0, 30);
+  if (!unique.length) return errorResponse(request, "Официальные RSS-ленты Московской биржи временно недоступны.", 502);
+  const headers = new Headers(corsHeaders(request));
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  headers.set("Cache-Control", "public, max-age=300, s-maxage=300");
+  headers.set("X-Content-Type-Options", "nosniff");
+  return new Response(JSON.stringify({ ok: true, updatedAt: new Date().toISOString(), items: unique }), { status: 200, headers });
+}
+
 function constantTimeEqual(left, right) {
   const a = new TextEncoder().encode(String(left));
   const b = new TextEncoder().encode(String(right));
@@ -1447,6 +1511,7 @@ export default {
           service: "MOEX Paper Portfolio API",
           version: "0.7.0",
           endpoints: [
+            "/api/news",
             "/api/health",
             "/api/portfolio",
             "/api/trades",
@@ -1461,6 +1526,7 @@ export default {
           ],
         });
       }
+      if (url.pathname === "/api/news") return await getMarketNews(request);
       if (url.pathname === "/api/health") return await getHealth(request, env);
       if (url.pathname === "/api/portfolio") return await getPortfolio(request, env);
       if (url.pathname === "/api/trades") return await getTrades(request, env, url);

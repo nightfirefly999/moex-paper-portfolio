@@ -603,6 +603,7 @@
       let pricedStocks = 0;
       let unpricedCount = 0;
       for (const position of positions) {
+        if (position.market_value === null || position.market_value === undefined || position.market_value === '') { unpricedCount += 1; continue; }
         const value = Number(position.market_value);
         if (!Number.isFinite(value) || value < 0) { unpricedCount += 1; continue; }
         if (value === 0) continue;

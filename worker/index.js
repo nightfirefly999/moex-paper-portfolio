@@ -76,108 +76,46 @@ function readRssTag(item, tag) {
   return match ? decodeXmlText(match[1]) : "";
 }
 
-async function getMarketNews(request) {
-  const diagnosticsRequested = new URL(request.url).searchParams.get("diagnostics") === "1";
-  const diagnostics = { rss: [], iss: null };
-  const feeds = [
-    { url: "https://moex.com/export/news.aspx?cat=100", category: "Новости Московской биржи" },
-    { url: "https://www.moex.com/export/news.aspx?cat=101", category: "Главные новости MOEX" },
-    { url: "https://www.moex.com/export/news.aspx?cat=102", category: "Итоги торгов MOEX" },
-  ];
-  const rssResults = await Promise.allSettled(feeds.map(async (feed) => {
-    const info = { source: feed.url, status: null, contentType: null, bytes: 0, itemTags: 0, parsed: 0, error: null };
-    try {
-      const response = await fetch(feed.url, {
-        headers: {
-          "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
-          "User-Agent": "Mozilla/5.0 (compatible; MOEXPaperPortfolio/1.0)"
-        },
-        signal: AbortSignal.timeout(10000),
-      });
-      info.status = response.status;
-      info.contentType = response.headers.get("content-type") || "";
-      const xml = await response.text();
-      info.bytes = new TextEncoder().encode(xml).length;
-      info.itemTags = [...xml.matchAll(/<item(?:\s[^>]*)?>/gi)].length;
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const parsedItems = [...xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)].map((match) => {
-        const item = match[1];
-        const link = readRssTag(item, "link") || readRssTag(item, "guid");
-        let safeLink = "";
-        try {
-          const parsed = new URL(link);
-          if (parsed.protocol === "https:" || parsed.protocol === "http:") safeLink = parsed.href;
-        } catch {}
-        return {
-          title: readRssTag(item, "title"),
-          description: readRssTag(item, "description").slice(0, 500),
-          link: safeLink,
-          pubDate: readRssTag(item, "pubDate"),
-          category: feed.category
-        };
-      }).filter((item) => item.title && item.link);
-      info.parsed = parsedItems.length;
-      diagnostics.rss.push(info);
-      return parsedItems;
-    } catch (error) {
-      info.error = String(error?.message || error).slice(0, 240);
-      diagnostics.rss.push(info);
-      throw error;
-    }
-  }));
-  let items = rssResults.flatMap((result) => result.status === "fulfilled" ? result.value : []);
-  if (!items.length) {
-    try {
-      const response = await fetch("https://iss.moex.com/iss/sitenews.json?iss.meta=off&limit=50", {
-        headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; MOEXPaperPortfolio/1.0)" },
-        signal: AbortSignal.timeout(12000),
-      });
-      const contentType = response.headers.get("content-type") || "";
-      const raw = await response.text();
-      diagnostics.iss = { status: response.status, contentType, bytes: new TextEncoder().encode(raw).length, error: null, keys: [], blocks: [], parsed: 0 };
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const payload = JSON.parse(raw);
-      diagnostics.iss.keys = Object.keys(payload || {}).slice(0, 30);
-      const blocks = Object.entries(payload || {}).filter(([, value]) =>
-        value && Array.isArray(value.columns) && Array.isArray(value.data)
-      );
-      diagnostics.iss.blocks = blocks.map(([name, value]) => ({ name, columns: value.columns.slice(0, 40), rows: value.data.length }));
-      const preferred = payload.sitenews || payload.news;
-      const block = preferred && Array.isArray(preferred.columns) && Array.isArray(preferred.data)
-        ? preferred
-        : (blocks.find(([name]) => /sitenews|news/i.test(name)) || blocks[0] || [null, null])[1];
-      if (block) {
-        const rows = block.data.map((row) => Object.fromEntries(block.columns.map((column, index) => [column, row[index]])));
-        items = rows.map((row) => {
-          const title = String(row.title || row.name || row.caption || row.header || "").trim();
-          const body = String(row.body || row.description || row.text || row.message || "").replace(/<[^>]*>/g, " ").trim();
-          const rawUrl = row.url || row.link || row.href || row.details || (row.id ? "https://www.moex.com/n" + row.id : "");
-          let link = "";
-          try {
-            const parsed = new URL(rawUrl, "https://www.moex.com");
-            if (parsed.protocol === "https:" && (parsed.hostname === "moex.com" || parsed.hostname.endsWith(".moex.com"))) link = parsed.href;
-          } catch {}
-          const date = row.published_at || row.publish_date || row.date || row.created_at || row.modified_at || row.published || "";
-          return { title, description: body.slice(0, 500), link, pubDate: date, category: "Новости Московской биржи · ISS" };
-        }).filter((item) => item.title && item.link);
-      }
-      diagnostics.iss.parsed = items.length;
-    } catch (error) {
-      diagnostics.iss = { ...(diagnostics.iss || {}), error: String(error?.message || error).slice(0, 240) };
-      console.error("MOEX news RSS and ISS fallback failed:", error?.message || error);
-    }
+async function getMarketNews(request, env) {
+  if (!env.DB) return errorResponse(request, "D1 binding DB не подключён к Worker.", 503);
+  try {
+    const { results = [] } = await env.DB.prepare("SELECT title, description, link, published_at AS pubDate, category, source FROM market_news ORDER BY COALESCE(published_at, fetched_at) DESC, id DESC LIMIT 30").all();
+    const meta = await env.DB.prepare("SELECT MAX(fetched_at) AS updated_at, COUNT(*) AS total FROM market_news").first();
+    return jsonResponse(request, { ok: true, updatedAt: meta?.updated_at || null, total: Number(meta?.total || 0), items: results });
+  } catch (error) {
+    console.error("Market news D1 read failed:", error);
+    return errorResponse(request, "Лента новостей ещё не подготовлена. Запустите синхронизацию новостей в GitHub Actions.", 503);
   }
-  const unique = [...new Map(items.map((item) => [item.link, item])).values()]
-    .sort((a, b) => (Date.parse(b.pubDate) || 0) - (Date.parse(a.pubDate) || 0)).slice(0, 30);
-  if (!unique.length) {
-    if (diagnosticsRequested) return jsonResponse(request, { ok: false, error: "Новостные источники не вернули распознанных материалов.", diagnostics }, 502);
-    return errorResponse(request, "Новостные сервисы Московской биржи временно не вернули материалы. Попробуйте обновить ленту позднее.", 502);
+}
+
+async function ingestMarketNews(request, env) {
+  if (!env.DB) return errorResponse(request, "D1 binding DB не подключён к Worker.", 503);
+  if (!env.MOEX_INGEST_TOKEN) return errorResponse(request, "Секрет MOEX_INGEST_TOKEN не настроен в Worker.", 503);
+  const authHeader = request.headers.get("Authorization") || "";
+  const suppliedToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
+  if (!constantTimeEqual(suppliedToken, env.MOEX_INGEST_TOKEN)) return errorResponse(request, "Недействительный токен синхронизации.", 401);
+  let payload;
+  try { payload = await request.json(); } catch { return errorResponse(request, "Тело запроса должно быть корректным JSON.", 400); }
+  if (!payload || !Array.isArray(payload.items) || payload.items.length < 1 || payload.items.length > 150) return errorResponse(request, "Ожидается массив items от 1 до 150 новостей.", 400);
+  const unique = new Map();
+  for (const raw of payload.items) {
+    const title = String(raw?.title || "").trim().slice(0, 500);
+    const description = String(raw?.description || "").trim().slice(0, 2000);
+    const link = String(raw?.link || "").trim().slice(0, 1000);
+    const publishedAt = raw?.published_at ? String(raw.published_at).slice(0, 40) : null;
+    const category = String(raw?.category || "Новости Московской биржи").trim().slice(0, 120);
+    const source = String(raw?.source || "MOEX").trim().slice(0, 80);
+    let parsed;
+    try { parsed = new URL(link); } catch { return errorResponse(request, "Некорректная ссылка в новости.", 400); }
+    const host = parsed.hostname.toLowerCase();
+    if (!title || parsed.protocol !== "https:" || !(host === "moex.com" || host.endsWith(".moex.com"))) return errorResponse(request, "Новости должны содержать заголовок и HTTPS-ссылку на официальный домен MOEX.", 400);
+    if (publishedAt && !Number.isFinite(Date.parse(publishedAt))) return errorResponse(request, "Некорректная дата публикации новости.", 400);
+    unique.set(parsed.href, { title, description, link: parsed.href, publishedAt, category, source });
   }
-  const headers = new Headers(corsHeaders(request));
-  headers.set("Content-Type", "application/json; charset=utf-8");
-  headers.set("Cache-Control", "public, max-age=300, s-maxage=300");
-  headers.set("X-Content-Type-Options", "nosniff");
-  return new Response(JSON.stringify({ ok: true, updatedAt: new Date().toISOString(), items: unique }), { status: 200, headers });
+  const statements = [...unique.values()].map(item => env.DB.prepare("INSERT INTO market_news (title, description, link, published_at, category, source, fetched_at) VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(link) DO UPDATE SET title=excluded.title, description=excluded.description, published_at=excluded.published_at, category=excluded.category, source=excluded.source, fetched_at=excluded.fetched_at").bind(item.title, item.description, item.link, item.publishedAt, item.category, item.source));
+  await env.DB.batch(statements);
+  await env.DB.prepare("DELETE FROM market_news WHERE id NOT IN (SELECT id FROM market_news ORDER BY COALESCE(published_at, fetched_at) DESC, id DESC LIMIT 300)").run();
+  return jsonResponse(request, { ok: true, saved: unique.size, source: "MOEX RSS", received_at: new Date().toISOString() });
 }
 
 function constantTimeEqual(left, right) {
@@ -1549,6 +1487,11 @@ export default {
         return await telegramWebhook(request, env);
       }
 
+      if (url.pathname === "/api/internal/market-news") {
+        if (method !== "POST") return errorResponse(request, "Для этого маршрута требуется POST.", 405);
+        return await ingestMarketNews(request, env);
+      }
+
       if (url.pathname === "/api/internal/moex-snapshot") {
         if (method !== "POST") return errorResponse(request, "Для этого маршрута требуется POST.", 405);
         return await ingestMoexSnapshot(request, env);
@@ -1575,6 +1518,7 @@ export default {
           version: "0.7.0",
           endpoints: [
             "/api/news",
+            "POST /api/internal/market-news (protected; GitHub Actions only)",
             "/api/health",
             "/api/portfolio",
             "/api/trades",
@@ -1589,7 +1533,7 @@ export default {
           ],
         });
       }
-      if (url.pathname === "/api/news") return await getMarketNews(request);
+      if (url.pathname === "/api/news") return await getMarketNews(request, env);
       if (url.pathname === "/api/health") return await getHealth(request, env);
       if (url.pathname === "/api/portfolio") return await getPortfolio(request, env);
       if (url.pathname === "/api/trades") return await getTrades(request, env, url);

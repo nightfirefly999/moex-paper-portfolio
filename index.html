@@ -245,7 +245,6 @@
           <div class="eyebrow">Публичный учебный проект</div>
           <div class="byline">сделано Алексеем Смирновым @stillmann</div>
           <h1 id="page-title">Общий портфель</h1>
-          <div class="subtitle">Единая виртуальная инвестиционная модель на акциях Московской биржи</div>
         </div>
         <div class="top-actions">
           <div class="status"><span class="dot" id="api-status-dot"></span><span id="api-status-text">Подключение к общей базе…</span></div>
@@ -498,8 +497,6 @@
         document.querySelectorAll('[data-view]').forEach((item) => item.classList.toggle('active', item === button));
         document.querySelectorAll('.view').forEach((section) => section.classList.toggle('active', section.id === target));
         document.getElementById('page-title').textContent = titles[target] || 'MOEX Paper Portfolio';
-        const pageSubtitle = document.querySelector('.topbar .subtitle');
-        if (pageSubtitle) pageSubtitle.hidden = target === 'news';
         if (target === 'news') loadMarketNews();
       });
     });

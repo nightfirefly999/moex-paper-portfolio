@@ -115,11 +115,15 @@
     .table-positive { color:#9de56b !important; }
     .table-negative { color:#f18a8a !important; }
     .table-secondary { color:var(--muted-2); font-size:9px; margin-top:3px; }
-    .legend { display:grid; gap:10px; width:100%; }
-    .legend-row { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--muted); font-size:10px; }
-    .legend-label { display:flex; align-items:center; gap:7px; }
-    .legend-dot { width:7px; height:7px; border-radius:2px; background:#8292ae; }
-    .legend-row b { color:var(--text); font-weight:600; }
+    .legend { display:grid; gap:11px; width:100%; min-width:0; }
+    .legend-row { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; color:var(--muted); font-size:10px; }
+    .legend-label { display:flex; align-items:flex-start; gap:8px; min-width:0; }
+    .legend-dot { width:8px; height:8px; border-radius:3px; background:#8292ae; flex:0 0 auto; margin-top:3px; }
+    .legend-copy { display:grid; gap:3px; min-width:0; }
+    .legend-copy strong { color:var(--text); font-size:10px; font-weight:650; }
+    .legend-copy small { color:var(--muted-2); font-size:9px; line-height:1.35; }
+    .legend-row b { color:var(--text); font-weight:650; white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .allocation-empty { align-items:center; }
     .empty-small { color:var(--muted); text-align:center; font-size:10px; padding:8px 0 0; }
     .table-card { padding:20px; }
     .table-wrap { overflow-x:auto; }
@@ -314,7 +318,7 @@
             </div>
           </article>
           <article class="card section-card">
-            <div class="section-head"><div><h2>Структура портфеля</h2><div class="section-desc">Доли активов в общей стоимости</div></div></div>
+            <div class="section-head"><div><h2>Структура портфеля</h2><div class="section-desc">Распределение капитала по отраслям экономики и денежным средствам</div></div></div>
             <div class="allocation-empty"><div class="donut" id="allocation-donut"><div class="donut-inner" id="allocation-donut-inner">Акции<br>0%</div></div><div class="legend" id="allocation-legend"><div class="legend-row"><span class="legend-label"><i class="legend-dot"></i>Акции</span><b>0%</b></div><div class="legend-row"><span class="legend-label"><i class="legend-dot" style="background:#9de56b"></i>Денежные средства</span><b>100%</b></div></div></div>
             <div class="empty-small" id="allocation-note">Распределение будет обновляться вместе с позициями.</div>
           </article>
@@ -578,18 +582,64 @@
         </tr>`;
       }).join('');
     }
+    const SECTOR_DEFINITIONS = {
+      SBER: {name:'Финансы', color:'#79b8ff'},
+      GAZP: {name:'Нефть и газ', color:'#f0b45d'},
+      LKOH: {name:'Нефть и газ', color:'#e58a62'},
+      TATN: {name:'Нефть и газ', color:'#c78bdf'},
+      YDEX: {name:'ИТ и интернет-сервисы', color:'#9de56b'},
+    };
+    const SECTOR_COLORS = {
+      'Финансы':'#79b8ff',
+      'Нефть и газ':'#e58a62',
+      'ИТ и интернет-сервисы':'#9de56b',
+      'Прочие отрасли':'#a6aebd',
+      'Денежные средства':'#65758f',
+    };
     function renderAllocation(portfolio) {
-      const total = Number(portfolio.estimated_total_value || portfolio.initial_cash || 0);
-      const cash = Number(portfolio.cash_balance || 0);
-      const stocks = Number(portfolio.market_value || 0);
-      const stockPct = total > 0 ? Math.max(0, Math.min(100, stocks / total * 100)) : 0;
-      const cashPct = total > 0 ? Math.max(0, Math.min(100, cash / total * 100)) : 0;
-      byId('allocation-donut').style.background = `conic-gradient(var(--accent) 0% ${stockPct}%, rgba(130,146,174,.22) ${stockPct}% 100%)`;
-      byId('allocation-donut-inner').innerHTML = `Акции<br>${formatNumber(stockPct,1)}%`;
-      byId('allocation-legend').innerHTML = `
-        <div class="legend-row"><span class="legend-label"><i class="legend-dot"></i>Акции</span><b>${formatNumber(stockPct,1)}%</b></div>
-        <div class="legend-row"><span class="legend-label"><i class="legend-dot" style="background:#9de56b"></i>Денежные средства</span><b>${formatNumber(cashPct,1)}%</b></div>`;
-      byId('allocation-note').textContent = stocks > 0 ? `Рыночная стоимость акций: ${formatRub(stocks)}.` : 'Сейчас 100% капитала остаётся в денежных средствах.';
+      const positions = Array.isArray(portfolio.positions) ? portfolio.positions : [];
+      const cash = Math.max(0, Number(portfolio.cash_balance || 0));
+      const sectors = new Map();
+      let pricedStocks = 0;
+      let unpricedCount = 0;
+      for (const position of positions) {
+        const value = Number(position.market_value);
+        if (!Number.isFinite(value) || value < 0) { unpricedCount += 1; continue; }
+        if (value === 0) continue;
+        const ticker = String(position.ticker || '').toUpperCase();
+        const definition = SECTOR_DEFINITIONS[ticker] || {name:'Прочие отрасли',color:SECTOR_COLORS['Прочие отрасли']};
+        if (!sectors.has(definition.name)) sectors.set(definition.name,{name:definition.name,value:0,tickers:[],color:definition.color});
+        const sector = sectors.get(definition.name);
+        sector.value += value;
+        sector.tickers.push(ticker);
+        pricedStocks += value;
+      }
+      const segments = [...sectors.values()].sort((a,b)=>b.value-a.value);
+      if (cash > 0) segments.push({name:'Денежные средства',value:cash,tickers:[],color:SECTOR_COLORS['Денежные средства']});
+      const total = segments.reduce((sum,item)=>sum+item.value,0);
+      let cursor = 0;
+      const gradientParts = segments.map(item => {
+        const start = cursor;
+        cursor += total > 0 ? item.value / total * 100 : 0;
+        return `${item.color} ${start.toFixed(3)}% ${cursor.toFixed(3)}%`;
+      });
+      byId('allocation-donut').style.background = gradientParts.length
+        ? `conic-gradient(${gradientParts.join(', ')})`
+        : 'conic-gradient(rgba(130,146,174,.22) 0% 100%)';
+      const stockShare = total > 0 ? pricedStocks / total * 100 : 0;
+      byId('allocation-donut-inner').innerHTML = `Акции<br>${formatNumber(stockShare,1)}%`;
+      byId('allocation-legend').innerHTML = segments.length ? segments.map(item => {
+        const pct = total > 0 ? item.value / total * 100 : 0;
+        const tickers = item.tickers.length ? item.tickers.join(', ') : 'Свободный денежный остаток';
+        return `<div class="legend-row">
+          <span class="legend-label"><i class="legend-dot" style="background:${item.color}"></i><span class="legend-copy"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(tickers)} · ${formatRub(item.value)}</small></span></span>
+          <b>${formatNumber(pct,1)}%</b>
+        </div>`;
+      }).join('') : '<div class="empty-small">Пока нет данных о структуре портфеля.</div>';
+      const notes = [];
+      if (unpricedCount) notes.push(`Не учтено позиций без актуальной цены: ${unpricedCount}`);
+      notes.push('Отрасль определена по основному виду деятельности эмитента.');
+      byId('allocation-note').textContent = notes.join(' · ');
     }
     function renderParticipants(data) {
       const participants = Array.isArray(data?.participants) ? data.participants : [];
